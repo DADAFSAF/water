@@ -1,0 +1,9 @@
+{
+  "definition": "namespace: demo\nsubject: item\nidentity: [item_id]\naxis: phase\nstart: A\ntarget: B",
+  "values": ["x"],
+  "at": "2026-01-01T11:00:00Z",
+  "events": [
+    {"object":"x","id":"a","state":"A","revision":1,"occurred_at":"2026-01-01T10:00:00Z","available_at":"2026-01-01T10:01:00Z"},
+    {"object":"x","id":"b","state":"B","revision":1,"occurred_at":"2026-01-01T10:30:00Z","available_at":"2026-01-01T10:31:00Z"}
+  ]
+}

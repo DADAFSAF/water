@@ -17,6 +17,15 @@ try {
     if ($LASTEXITCODE) { throw 'start failed' }
     $started = $true
     $env:PGPASSWORD = $secret
+    foreach ($pass in 1,2) {
+        psql -X -q -h 127.0.0.1 -p $port -U water_admin -d postgres -f scripts/bootstrap-water.sql
+        if ($LASTEXITCODE) { throw "bootstrap failed on pass $pass" }
+    }
+    $ledger = psql -X -At -h 127.0.0.1 -p $port -U water_admin -d water -c "SELECT name || ':' || digest FROM water_migrations ORDER BY name"
+    $expected = Get-ChildItem migrations/*.sql | Sort-Object Name | ForEach-Object {
+        $_.Name + ':' + (Get-FileHash $_.FullName).Hash.ToLowerInvariant()
+    }
+    if ($LASTEXITCODE -or ($expected -join ',') -ne ($ledger -join ',')) { throw 'migration ledger mismatch' }
     createdb -h 127.0.0.1 -p $port -U water_admin water_test
     if ($LASTEXITCODE) { throw 'createdb failed' }
     $env:WATER_TEST_DSN = "host=127.0.0.1 port=$port user=water_admin dbname=water_test sslmode=disable"

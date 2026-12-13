@@ -1,0 +1,9 @@
+schema_version: infra-deployment/1
+project_id: water
+adapter: systemd_binary
+language: go
+runtime:
+  source_key: water
+  architecture: amd64
+  readiness_port: 8096
+  readiness_path: /readyz

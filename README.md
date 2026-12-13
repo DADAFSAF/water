@@ -9,9 +9,49 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 ## 当前能运行什么
 
-仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。HTTP 服务、CLI、外部 PG 与 ES 读取、工作台及 MCP 联调尚未交付。
+仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。已支持只读 HTTP 时间线查询。CLI、外部业务 PG 与 ES 读取、工作台及 MCP 联调尚未交付。
 
 例如，事件 A 在 10:00 可见，事件 B 在 10:40 发生、10:50 才可见。10:45 的查询只能返回 A。10:50 确认覆盖完整后，可以得到 2400 秒的间隔。重新查询 10:45 仍然只有 A。是否符合某项要求，由外部自行判断。
+
+## PostgreSQL 初始化与外部调用
+
+在仓库根目录用有建库权限的管理账号运行。请先确认目标实例上的同名库属于 Water。入口使用 psql 元命令和相对路径，保留 [migrations](migrations/) 目录，不能直接粘贴到 GUI 查询窗口。
+
+```powershell
+psql -X -h 127.0.0.1 -p 5432 -U postgres -d postgres -f scripts/bootstrap-water.sql
+```
+
+[初始化脚本](scripts/bootstrap-water.sql) 在缺库时创建 UTF8 数据库 water。建库单独提交，七项表迁移与摘要记录在同一事务中执行。重跑跳过已登记版本，摘要冲突停止。只对受信任的专用库使用。服务启动不建表。请使用已有的独立只读账号或在 psql 中首次配置如下账号，密码交互输入。
+
+```sql
+\connect water
+CREATE ROLE water_reader LOGIN;
+\password water_reader
+GRANT CONNECT ON DATABASE water TO water_reader;
+GRANT USAGE ON SCHEMA public TO water_reader;
+GRANT SELECT ON public.publications, public.definition_versions TO water_reader;
+```
+
+通过私有环境注入 `WATER_DSN`（pgx 连接串，指定 dbname=water 与只读账号）、`WATER_SCOPE`（固定的发布范围）、`WATER_TOKEN`（随机密钥，至少 32 字节）。服务默认仅监听本机 127.0.0.1:8096。远程调用经 HTTPS 反向代理转发，避免通过明文网络传输令牌。可用 `WATER_LISTEN` 调整监听地址，Infra 探针仍需能从回环地址访问。
+
+```powershell
+# 服务端
+go run ./cmd/waterd
+# 另开终端，注入同一 WATER_TOKEN
+Invoke-WebRequest http://127.0.0.1:8096/readyz
+Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -Headers @{Authorization="Bearer $env:WATER_TOKEN"} -ContentType application/json -InFile testdata/lifecycle/request.json
+```
+
+就绪检查验证目录表可读性。时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。一个服务令牌对应一个受信任调用范围。
+
+## Infra 部署
+
+在 Infra 登记项目 water，选择含 [infra-deploy.yml](infra-deploy.yml) 的提交和目标机器。构建端读取 .go-version 并执行 `python scripts/package_release.py --arch amd64`，生成 Linux 静态程序及 release-manifest/1。首次启动前完成建库和环境注入。例如在目标机为 platform-water.service 准备 systemd drop-in，内容如下。环境文件由管理员保管，权限 0600，每行一个变量，禁止把密钥放入部署声明或 Git。加载配置后重启服务并验证 /readyz 返回 200。
+
+```ini
+[Service]
+EnvironmentFile=/etc/water/water.env
+```
 
 ## 本地验证
 
@@ -51,7 +91,8 @@ Water/
 ├── migrations/              001～007 SQL、嵌入式迁移执行与摘要校验
 ├── testdata/lifecycle/      定义、观测、覆盖、独立预期
 ├── tests/integration/       PostgreSQL 目录与发布事务测试
-├── scripts/                 本地隔离测试脚本
+├── cmd/waterd/              HTTP 服务入口
+├── scripts/                 建库、隔离测试与 Infra 打包
 ├── doc/
 │   ├── knowledge/           唯一实施基线与 figures/ 下的 SVG
 │   └── records/             历史讨论及原始附件
@@ -67,7 +108,7 @@ Water/
 
 | 服务职责 | 当前实现 | 规划目录 |
 |---|---|---|
-| L6 接入 | 测试直接调用 Go 接口 | `cmd/{waterd,water}`、`internal/{bootstrap,config,transport,authorization}`、`api/` |
+| L6 接入 | `cmd/waterd`、`internal/transport` | `cmd/water`、`internal/{bootstrap,config,authorization}`、`api/` |
 | L5 确定性计算 | 逐轮耗时由轨迹包提供 | `internal/core/analysis`、`internal/workflow` |
 | L4 查询与还原 | `internal/core/timeline` | `internal/query`、`internal/evidence` |
 | L3 定义与绑定 | `internal/catalog`、`internal/storage/postgres`、`migrations/` | 目录内扩展绑定、依赖和选版，按需增加 `internal/graph` |
