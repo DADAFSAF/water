@@ -1,0 +1,28 @@
+{
+  "Subject": {
+    "Namespace": "demo",
+    "TypeCode": "item",
+    "Key": [
+      {
+        "Name": "item_id",
+        "Value": "x"
+      }
+    ]
+  },
+  "At": "2026-01-01T11:00:00Z",
+  "IDs": [
+    "a",
+    "b"
+  ],
+  "Rounds": [
+    {
+      "Start": "2026-01-01T10:00:00Z",
+      "End": "2026-01-01T10:30:00Z"
+    }
+  ],
+  "Coverage": {
+    "Start": "0001-01-01T00:00:00Z",
+    "End": "0001-01-01T00:00:00Z",
+    "available_at": "0001-01-01T00:00:00Z"
+  }
+}

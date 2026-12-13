@@ -3,7 +3,7 @@ package transport
 
 import (
 	"context"
-	"crypto/subtle"
+
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/DADAFSAF/water/internal/core/model"
 	"github.com/DADAFSAF/water/internal/core/observation"
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/core/timeline"
@@ -34,38 +35,40 @@ type query struct {
 
 // Handler restricts publication reads to a server-configured scope.
 func Handler(store reader, ready func(context.Context) error, scope, token string) http.Handler {
+	return Routes(store, ready, []Client{{"default", token, scope, true, true}})
+}
+
+// Routes serves the API for clients validated at startup.
+func Routes(store reader, ready func(context.Context) error, clients []Client) http.Handler {
+	keys := credentials(clients)
 	mux := http.NewServeMux()
+	documentation(mux)
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if ready(ctx) != nil {
-			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			fail(w, r, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("POST /v1/timeline", func(w http.ResponseWriter, r *http.Request) {
-		if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
+	mux.Handle("POST /v1/queries", keys.protect(observations))
+	mux.Handle("POST /v1/timeline", keys.protect(func(w http.ResponseWriter, r *http.Request) {
 		var q query
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || len(q.Definition) > 16384 || (q.Publication == "") == (q.Definition == "") {
-			http.Error(w, "invalid request", http.StatusBadRequest)
+		if !decode(w, r, &q) || len(q.Definition) > 16384 || (q.Publication == "") == (q.Definition == "") {
+			fail(w, r, "invalid request", http.StatusBadRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		d, status := q.resolve(ctx, store, scope)
+		d, status := q.resolve(ctx, store, r.PathValue("scope"))
 		if status != http.StatusOK {
-			http.Error(w, http.StatusText(status), status)
+			fail(w, r, http.StatusText(status), status)
 			return
 		}
 		h, err := timeline.BuildFor(d, q.Values, q.Events, q.Coverage, q.At)
 		if err != nil {
-			http.Error(w, "invalid observations", http.StatusUnprocessableEntity)
+			fail(w, r, "invalid observations", http.StatusUnprocessableEntity)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -73,7 +76,7 @@ func Handler(store reader, ready func(context.Context) error, scope, token strin
 		if err := json.NewEncoder(w).Encode(h); err != nil {
 			return
 		}
-	})
+	}))
 	return mux
 }
 
@@ -97,4 +100,32 @@ func (q query) resolve(ctx context.Context, store reader, scope string) (semanti
 		return d, http.StatusServiceUnavailable
 	}
 	return d, http.StatusOK
+}
+
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst) == nil && dec.Decode(new(any)) == io.EOF
+}
+
+func observations(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Mode    string
+		Subject model.ObjectRef
+		At      time.Time `json:"as_of"`
+		Facts   []observation.Fact
+	}
+	if !decode(w, r, &q) || q.Mode != "observations" || q.Facts == nil {
+		fail(w, r, "invalid request", http.StatusBadRequest)
+		return
+	}
+	facts, err := observation.AsOf(q.Subject, q.At, q.Facts)
+	if err != nil {
+		fail(w, r, "invalid observations", http.StatusUnprocessableEntity)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]any{"subject": q.Subject, "as_of": q.At, "facts": facts, "origin": "caller"}); err != nil {
+		return
+	}
 }

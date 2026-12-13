@@ -7,6 +7,8 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 [实施方案与验收清单](doc/knowledge/业务语义与分析平台设计.md) · [设计对话原文](doc/records/水的设计与命名-对话原文.md) · [开发约定](AGENTS.md)
 
+[对外接入指南](doc/external/README.md) · [公共类型与字段字典](doc/external/models.md) · [OpenAPI 3.1](doc/external/openapi.json)
+
 ## 当前能运行什么
 
 仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。已支持只读 HTTP 时间线查询。CLI、外部业务 PG 与 ES 读取、工作台及 MCP 联调尚未交付。
@@ -42,7 +44,19 @@ Invoke-WebRequest http://127.0.0.1:8096/readyz
 Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -Headers @{Authorization="Bearer $env:WATER_TOKEN"} -ContentType application/json -InFile testdata/lifecycle/request.json
 ```
 
-就绪检查验证目录表可读性。时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。一个服务令牌对应一个受信任调用范围。
+就绪检查验证目录表可读性。时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。单令牌对应一个受信任调用范围。多调用方使用 WATER_CLIENTS 替代 WATER_TOKEN 和 WATER_SCOPE，见[独立授权与客户端生成](doc/external/clients.md)。启动后通过 /docs 浏览接口，通过 /openapi.json 下载契约。
+
+### 按可知时间回看属性与关系
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8096/v1/queries -Method Post -Headers @{Authorization="Bearer $env:WATER_TOKEN"} -ContentType application/json -InFile testdata/lifecycle/facts-request.json
+```
+
+[示例请求](testdata/lifecycle/facts-request.json) 使用 `mode=observations`。按命名空间、类型和有序键定位 subject。每条记录用 name 指明特征或关系，用 value 表达属性，或用 target 表达有向关系。撤回时两者都省略。evidence_ref 是调用方提供的引用，服务不访问该地址。
+
+先以 available_at ≤ as_of 筛选可知记录，再按对象、source、id 取最大 revision。同版本内容冲突返回 422。已撤回或 occurred_at 晚于截止时间的版本不输出。结果按发生时间、来源和记录编号排列。示例在 10:00 UTC 可见属性和关系，改为 11:00 UTC 只剩关系。
+
+返回 origin=caller，仅反映本次提交的观测。空列表不证明现实中没有变化。服务不登记项目、不写库，也不推断关系持续时间或变化原因。
 
 ## Infra 部署
 

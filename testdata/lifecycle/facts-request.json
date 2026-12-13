@@ -1,0 +1,88 @@
+{
+  "mode": "observations",
+  "subject": {
+    "Namespace": "lab",
+    "TypeCode": "unit",
+    "Key": [
+      {
+        "Name": "id",
+        "Value": "01"
+      }
+    ]
+  },
+  "as_of": "2026-01-01T10:00:00Z",
+  "facts": [
+    {
+      "source": "a",
+      "id": "1",
+      "revision": 1,
+      "subject": {
+        "Namespace": "lab",
+        "TypeCode": "unit",
+        "Key": [
+          {
+            "Name": "id",
+            "Value": "01"
+          }
+        ]
+      },
+      "name": "phase",
+      "value": {
+        "TypeCode": "text",
+        "Text": "A"
+      },
+      "occurred_at": "2026-01-01T09:00:00Z",
+      "available_at": "2026-01-01T09:10:00Z",
+      "evidence_ref": "a/1"
+    },
+    {
+      "source": "b",
+      "id": "1",
+      "revision": 1,
+      "subject": {
+        "Namespace": "lab",
+        "TypeCode": "unit",
+        "Key": [
+          {
+            "Name": "id",
+            "Value": "01"
+          }
+        ]
+      },
+      "name": "member_of",
+      "occurred_at": "2026-01-01T09:00:00Z",
+      "available_at": "2026-01-01T09:10:00Z",
+      "evidence_ref": "b/1",
+      "target": {
+        "Namespace": "lab",
+        "TypeCode": "group",
+        "Key": [
+          {
+            "Name": "id",
+            "Value": "01"
+          }
+        ]
+      }
+    },
+    {
+      "source": "a",
+      "id": "1",
+      "revision": 2,
+      "subject": {
+        "Namespace": "lab",
+        "TypeCode": "unit",
+        "Key": [
+          {
+            "Name": "id",
+            "Value": "01"
+          }
+        ]
+      },
+      "name": "phase",
+      "occurred_at": "2026-01-01T09:00:00Z",
+      "available_at": "2026-01-01T11:00:00Z",
+      "evidence_ref": "late",
+      "retracted": true
+    }
+  ]
+}

@@ -4,6 +4,7 @@ go 1.26.10
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2
+	github.com/swaggo/files/v2 v2.0.2
 	gopkg.in/yaml.v3 v3.0.1
 )
 

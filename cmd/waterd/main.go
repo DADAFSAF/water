@@ -22,8 +22,12 @@ func main() {
 
 func serve() error {
 	dsn, token, scope := os.Getenv("WATER_DSN"), os.Getenv("WATER_TOKEN"), os.Getenv("WATER_SCOPE")
-	if dsn == "" || len(token) < 32 || scope == "" {
-		return errors.New("require WATER_DSN, WATER_SCOPE and WATER_TOKEN (32+ bytes)")
+	if dsn == "" {
+		return errors.New("require WATER_DSN")
+	}
+	clients, err := transport.Clients(os.Getenv("WATER_CLIENTS"), scope, token)
+	if err != nil {
+		return err
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -43,7 +47,7 @@ func serve() error {
 		_, err := db.ExecContext(ctx, "SELECT v.body,p.scope_ref,p.id FROM publications p JOIN definition_versions v ON p.version_id=v.id LIMIT 0")
 		return err
 	}
-	server := http.Server{Addr: addr, Handler: transport.Handler(postgres.Store{DB: db}, ready, scope, token),
+	server := http.Server{Addr: addr, Handler: transport.Routes(postgres.Store{DB: db}, ready, clients),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second}
 	return server.ListenAndServe()
 }
