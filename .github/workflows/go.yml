@@ -1,0 +1,37 @@
+name: Water quality
+on: [push, pull_request, merge_group]
+permissions:
+  contents: read
+jobs:
+  quality:
+    name: Water Go checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: water_test
+          POSTGRES_PASSWORD: water_ci_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d water_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install pinned quality tools
+        run: |
+          pipx install pre-commit==4.7.0
+          sh scripts/install-quality.sh
+      - name: Verify code, race safety and isolated catalog
+        env:
+          WATER_TEST_DSN: host=127.0.0.1 port=${{ job.services.postgres.ports['5432'] }} user=postgres password=water_ci_only dbname=water_test sslmode=disable
+        run: sh scripts/quality.sh ci
+      - name: Exercise hooks in a disposable repository
+        run: sh scripts/test-hooks.sh

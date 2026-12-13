@@ -1,0 +1,6 @@
+namespace: demo
+subject: item
+identity: [item_id]
+axis: phase
+start: A
+target: B

@@ -1,0 +1,18 @@
+version: "2"
+run:
+  allow-serial-runners: true
+  timeout: 5m
+  build-tags: [integration]
+  modules-download-mode: readonly
+linters:
+  default: none
+  enable:
+    - errcheck
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - durationcheck
+    - errorlint

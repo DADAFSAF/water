@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+title=$(git stripspace --strip-comments < "$1" | sed -n '1p')
+case "$title" in
+  ''|[Ww][Ii][Pp]|[Ff]ix|[Uu]pdate|[Tt]est|[Tt]mp|[Aa]sd|更新|修改|提交|测试)
+    echo "Water: describe the change and its purpose in the subject." >&2
+    exit 1 ;;
+esac

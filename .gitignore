@@ -1,0 +1,45 @@
+# Go binaries, test results and local workspaces
+/bin/
+/dist/
+/build/
+/water
+/waterd
+*.exe
+*.test
+*.prof
+*.pprof
+/coverage/
+/coverage.out
+/coverage.*.out
+/coverage.html
+/go.work
+/go.work.sum
+
+# Local observations, evidence and disposable databases
+/.cache/
+/tmp/
+/runtime/
+/artifacts/
+/reports/
+/pgdata/
+*.log
+
+# Private configuration and keys
+.env
+.env.*
+!.env.example
+!.env.sample
+/configs/*.local.*
+/secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+.pgpass
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp

@@ -1,0 +1,4 @@
+[
+ {"object":"X","id":"E2","revision":1,"sequence":2,"state":"B","occurred_at":"2026-12-01T10:40:00+08:00","available_at":"2026-12-01T10:50:00+08:00"},
+ {"object":"X","id":"E1","revision":1,"sequence":1,"state":"A","occurred_at":"2026-12-01T10:00:00+08:00","available_at":"2026-12-01T10:00:00+08:00"}
+]

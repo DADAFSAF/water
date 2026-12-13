@@ -1,0 +1,21 @@
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit]
+repos:
+  - repo: local
+    hooks:
+      - id: water-sensitive-files
+        name: Block private credentials and local environment files
+        language: fail
+        entry: Remove the private file from the commit
+        files: '(?i)(^|/)(\.env(?!\.(example|sample)$)(\..*)?|\.pgpass|id_(rsa|ecdsa|ed25519)|secrets/.*|[^/]+\.(key|pem|p12|pfx))$'
+      - id: water-private-key
+        name: Block private key headers
+        language: pygrep
+        entry: '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----'
+      - id: water-go
+        name: Water Go format, imports, boundaries and lint
+        language: system
+        entry: sh scripts/quality.sh commit
+        pass_filenames: false
+        always_run: true
+        require_serial: true

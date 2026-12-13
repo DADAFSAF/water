@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+git diff --cached --check -- '*.go' '*.sh' '.githooks/*' '*.yml' '*.yaml' go.mod go.sum
+# Preserve applied SQL bytes, including historical blank lines at EOF.
+git -c core.whitespace=-blank-at-eof diff --cached --check -- '*.sql'
+exec sh scripts/check-snapshot.sh commit
