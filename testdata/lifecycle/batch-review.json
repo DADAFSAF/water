@@ -1,0 +1,24 @@
+{
+  "expected":[
+    {"fact_id":"a","record_id":"log-1","amount":"100.00"},
+    {"fact_id":"a","record_id":"log-2","amount":"100.00"},
+    {"fact_id":"b","record_id":"log-3","amount":"0.01"}
+  ],
+  "pg":{
+    "project_id":"demo","batch_id":"b1","grain":"request","unit":"CNY",
+    "start_us":0,"end_us":20,"as_of_us":30,"watermark_us":20,"complete":true,
+    "count":2,"total":"100.01",
+    "pages":[{"snapshot_ref":"pg1","rows":[
+      {"fact_id":"a","record_id":"a","amount":"100.00"},
+      {"fact_id":"b","record_id":"b","amount":"0.01"}
+    ]}]
+  },
+  "es":{
+    "project_id":"demo","batch_id":"b1","grain":"request","unit":"CNY",
+    "start_us":0,"end_us":20,"as_of_us":30,"watermark_us":25,"complete":true,
+    "pages":[
+      {"snapshot_ref":"es1","next_cursor":"c1","rows":[{"fact_id":"a","record_id":"log-1"}]},
+      {"snapshot_ref":"es1","cursor":"c1","rows":[{"fact_id":"a","record_id":"log-2"},{"fact_id":"b","record_id":"log-3"}]}
+    ]
+  }
+}

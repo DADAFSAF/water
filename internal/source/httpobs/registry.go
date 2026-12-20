@@ -1,0 +1,81 @@
+package httpobs
+
+import (
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
+
+	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/source"
+)
+
+// ErrUnconfigured means no configured source implements the published binding.
+var ErrUnconfigured = errors.New("published HTTP source is not configured")
+
+type sourceKey struct{ scope, service, path, contract string }
+
+type registration struct {
+	Scope         string `json:"scope"`
+	Service       string `json:"service"`
+	URL           string `json:"url"`
+	Contract      string `json:"contract"`
+	Authoritative bool   `json:"authoritative"`
+	Snapshots     string `json:"snapshots"`
+	MemberSums    bool   `json:"member_sums"`
+}
+
+// Registry contains read-only endpoints configured by the service operator.
+type Registry struct{ readers map[sourceKey]*Reader }
+
+// NewRegistry validates the deployment allowlist and creates reusable readers.
+func NewRegistry(config string) (*Registry, error) {
+	var entries []registration
+	dec := json.NewDecoder(strings.NewReader(config))
+	dec.DisallowUnknownFields()
+	if !json.Valid([]byte(config)) || dec.Decode(&entries) != nil || len(entries) == 0 {
+		return nil, errors.New("invalid HTTP source registry")
+	}
+	registry := &Registry{readers: make(map[sourceKey]*Reader, len(entries))}
+	for _, entry := range entries {
+		if err := registry.add(entry); err != nil {
+			return nil, err
+		}
+	}
+	return registry, nil
+}
+
+func (r *Registry) add(e registration) error {
+	if e.Snapshots != "" && e.Snapshots != "current" && e.Snapshots != "history" {
+		return errors.New("invalid HTTP snapshot capability")
+	}
+	u, err := url.Parse(e.URL)
+	if err != nil || u.RawPath != "" || u.ForceQuery {
+		return errors.New("invalid HTTP source URL")
+	}
+	binding := catalog.HTTPBinding{Dataset: "validation", Service: e.Service, Path: u.Path, Contract: e.Contract}
+	if err := (catalog.BoundDraft{Scope: e.Scope, HTTP: []catalog.HTTPBinding{binding}}).Validate(); err != nil {
+		return err
+	}
+	key := sourceKey{e.Scope, e.Service, binding.Path, e.Contract}
+	if _, ok := r.readers[key]; ok {
+		return errors.New("duplicate HTTP source registration")
+	}
+	reader, err := New(e.URL, e.Authoritative, nil)
+	if err != nil {
+		return err
+	}
+	reader.snapshots = e.Snapshots
+	reader.memberSums = e.MemberSums
+	r.readers[key] = reader
+	return nil
+}
+
+// Resolve matches the whole binding, including project, path and contract.
+func (r *Registry) Resolve(scope string, b catalog.HTTPBinding) (source.ObservationReader, error) {
+	reader := r.readers[sourceKey{scope, b.Service, b.Path, b.Contract}]
+	if reader == nil || (b.MemberSum != nil && !reader.memberSums) {
+		return nil, ErrUnconfigured
+	}
+	return reader, nil
+}

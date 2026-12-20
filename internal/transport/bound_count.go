@@ -1,0 +1,204 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/DADAFSAF/water/internal/budget"
+	queryplan "github.com/DADAFSAF/water/internal/query"
+	"github.com/DADAFSAF/water/internal/source"
+)
+
+const currentCountPattern = "POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}"
+const boundCountPattern = "POST /v1/projects/{project}/publications/{publication}/counts/{dataset}"
+
+type countWindow struct {
+	Start  *int64 `json:"start_us"`
+	End    *int64 `json:"end_us"`
+	Cutoff *int64 `json:"as_of_us"`
+	Day    string `json:"day"`
+	Zone   string `json:"time_zone"`
+}
+
+func (w countWindow) resolve(project string, started time.Time) (source.AggregateQuery, error) {
+	q := source.AggregateQuery{Project: project, AsOfUS: started.UnixMicro(), QueriedAtUS: started.UnixMicro()}
+	if w.Cutoff != nil {
+		q.AsOfUS = *w.Cutoff
+	}
+	if w.Day == "" {
+		if w.Zone != "" || w.Start == nil || w.End == nil || w.Cutoff == nil || *w.Start >= *w.End {
+			return q, errors.New("invalid explicit count window")
+		}
+		q.StartUS, q.EndUS = *w.Start, *w.End
+		return q, nil
+	}
+	if w.Start != nil || w.End != nil || w.Zone == "" || w.Zone == "Local" || len(w.Zone) > 128 {
+		return q, errors.New("invalid business date query")
+	}
+	zone, err := time.LoadLocation(w.Zone)
+	if err != nil {
+		return q, err
+	}
+	period, err := queryplan.BusinessWindow(w.Day, zone, started)
+	if err != nil {
+		return q, err
+	}
+	q.StartUS, q.EndUS, _ = period.Bounds()
+	return q, nil
+}
+
+const currentCountDetailsPattern = currentCountPattern + "/details"
+
+type countReadRequest struct {
+	RequireComplete   *bool  `json:"require_complete"`
+	StructureAtUS     *int64 `json:"structure_at_us"`
+	AssignmentAtEvent bool   `json:"assignment_at_event"`
+	countWindow
+	GroupBy     string             `json:"group_by"`
+	Slice       map[string]*string `json:"slice"`
+	Module      directoryFilter    `json:"module_id"`
+	Endpoint    directoryFilter    `json:"endpoint_id"`
+	Outcome     string             `json:"outcome"`
+	MinDuration *int64             `json:"min_duration_us"`
+	Page        *int               `json:"page"`
+	PageSize    *int               `json:"page_size"`
+}
+
+func (d Directory) readBoundCount(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	var input countReadRequest
+	target := targetFor(r)
+	details := r.Pattern == currentCountDetailsPattern
+	if !target.valid() || !draftCode.MatchString(r.PathValue("dataset")) || !decode(w, r, &input) || !input.valid(details) {
+		fail(w, r, "invalid count query", 400)
+		return
+	}
+	if !input.validAssignment() {
+		fail(w, r, "choose one attribution clock with as_of_us", 400)
+		return
+	}
+	if r.Pattern != trendPattern && (input.GroupBy != "" || input.Slice != nil) {
+		fail(w, r, "dimensions require trend", 400)
+		return
+	}
+	if input.RequireComplete != nil && (details || r.Pattern == trendPattern) {
+		fail(w, r, "require_complete is only valid for count summaries", 400)
+		return
+	}
+	if r.Pattern == trendPattern && input.Day == "" {
+		fail(w, r, "trend requires a business day", 400)
+		return
+	}
+	if target.definition != "" && input.Cutoff == nil {
+		cutoff := started.UnixMicro()
+		input.Cutoff = &cutoff
+	}
+	q, err := input.resolve(target.project, started)
+	if err != nil {
+		fail(w, r, "invalid count query", 400)
+		return
+	}
+	q.StructureAtUS = input.StructureAtUS
+	q.AssignmentAtEvent = input.AssignmentAtEvent
+	q.Filters = input.filters()
+	q.RequireComplete = input.RequireComplete != nil && *input.RequireComplete
+	ctx, cancel := context.WithTimeout(r.Context(), budget.Query)
+	defer cancel()
+	if d.matchDirectory(ctx, w, r, q.Filters) {
+		if pub, ok := d.pinRead(ctx, w, r, target, started); ok {
+			d.count(ctx, w, r, pub, q, input)
+		}
+	}
+}
+
+func (i countReadRequest) validAssignment() bool {
+	if i.StructureAtUS == nil && !i.AssignmentAtEvent {
+		return true
+	}
+	return i.Cutoff != nil && (i.StructureAtUS == nil || !i.AssignmentAtEvent)
+}
+
+func (i countReadRequest) valid(details bool) bool {
+	if i.MinDuration != nil && (i.Module == "" || i.Endpoint == "" || *i.MinDuration < 0) {
+		return false
+	}
+	if i.Outcome != "" && i.Outcome != "failed" && i.Outcome != "succeeded" && i.Outcome != "unknown" {
+		return false
+	}
+	if !details {
+		return i.Page == nil && i.PageSize == nil
+	}
+	return i.Page != nil && *i.Page >= 1 && *i.Page <= 1000000 && i.PageSize != nil && *i.PageSize >= 1 && *i.PageSize <= 200
+}
+
+func (i countReadRequest) filters() map[string]string {
+	filters := make(map[string]string, 4)
+	for k, v := range map[string]string{"module_id": string(i.Module), "endpoint_id": string(i.Endpoint), "outcome": i.Outcome} {
+		if v != "" {
+			filters[k] = v
+		}
+	}
+	if i.MinDuration != nil {
+		filters["min_duration_us"] = strconv.FormatInt(*i.MinDuration, 10)
+	}
+	return filters
+}
+
+func (d Directory) count(ctx context.Context, w http.ResponseWriter, r *http.Request, pub string, q source.AggregateQuery, input countReadRequest) {
+	dataset := r.PathValue("dataset")
+	binding, err := d.Bindings.ReadDatasetBinding(ctx, q.Project, pub, dataset)
+	if bindingFailure(w, r, err) {
+		return
+	}
+	if binding.Adapter != "postgres" {
+		fail(w, r, "source does not support PostgreSQL counts", 422)
+		return
+	}
+	reader, err := d.CountSources.Resolve(q.Project, binding.DatasetBinding)
+	if bindingFailure(w, r, err) {
+		return
+	}
+	if r.Pattern == trendPattern {
+		zone, _ := time.LoadLocation(input.Zone)
+		deliverTrend(ctx, w, r, reader, q, trendContext{pub, zone, input.GroupBy, input.Slice})
+		return
+	}
+	details, hasDetails := reader.(source.StatisticsDetailReader)
+	if input.Page != nil {
+		readStatisticsDetails(ctx, w, r, details, detailRead{publication: pub, dataset: dataset, query: q, page: *input.Page, size: *input.PageSize})
+		return
+	}
+	page, err := reader.Aggregate(ctx, q)
+	switch {
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		fail(w, r, "aggregate source timeout", 504)
+	case fieldFailure(w, r, err):
+		return
+	case errors.Is(err, source.ErrAssignmentConflict):
+		fail(w, r, source.ErrAssignmentConflict.Error(), 422)
+	case errors.Is(err, source.ErrAggregateFilterUnsupported):
+		fail(w, r, "invalid or unsupported aggregate filter", 422)
+	case err != nil || len(page.Groups) != 1 || page.Groups[0].Count == nil:
+		fail(w, r, "aggregate source failed", 502)
+	default:
+		writeRun(w, 200, struct {
+			Assignment  *source.AssignmentSummary `json:"assignment,omitempty"`
+			Publication string                    `json:"publication_id"`
+			Binding     string                    `json:"binding_id"`
+			Digest      string                    `json:"binding_digest"`
+			Dataset     string                    `json:"dataset"`
+			QueriedAt   int64                     `json:"queried_at_us"`
+			Start       int64                     `json:"start_us"`
+			End         int64                     `json:"end_us"`
+			AsOf        int64                     `json:"as_of_us"`
+			Statistics  *source.Statistics        `json:"statistics,omitempty"`
+			Count       int64                     `json:"count"`
+			Coverage    source.Coverage           `json:"coverage"`
+			Details     bool                      `json:"details_supported,omitempty"`
+		}{page.Assignment, pub, binding.ID, binding.Digest, dataset, q.QueriedAtUS, q.StartUS, q.EndUS, q.AsOfUS, page.Groups[0].Statistics, *page.Groups[0].Count, page.Coverage, hasDetails && details.SupportsDetails()})
+	}
+}

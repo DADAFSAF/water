@@ -1,0 +1,63 @@
+{
+  "snapshot_id": "group-v1",
+  "group_id": "G",
+  "measure": "quantity",
+  "unit": "件",
+  "membership_at_us": 10,
+  "sample_at_us": 20,
+  "as_of_us": 30,
+  "relations_complete": true,
+  "links": [
+    {
+      "member_id": "A",
+      "group_id": "G",
+      "record_id": "A",
+      "revision": 1,
+      "from_us": 1,
+      "available_at_us": 1,
+      "evidence_ref": "ref-A"
+    },
+    {
+      "member_id": "B",
+      "group_id": "G",
+      "record_id": "B",
+      "revision": 1,
+      "from_us": 1,
+      "until_us": 20,
+      "available_at_us": 1,
+      "evidence_ref": "ref-B"
+    },
+    {
+      "member_id": "C",
+      "group_id": "G",
+      "record_id": "C",
+      "revision": 1,
+      "from_us": 20,
+      "available_at_us": 20,
+      "evidence_ref": "ref-C"
+    }
+  ],
+  "samples": [
+    {
+      "member_id": "A",
+      "value": "5",
+      "unit": "件",
+      "available_at_us": 20,
+      "evidence_ref": "sample-A"
+    },
+    {
+      "member_id": "B",
+      "value": "3",
+      "unit": "件",
+      "available_at_us": 20,
+      "evidence_ref": "sample-B"
+    },
+    {
+      "member_id": "C",
+      "value": "7",
+      "unit": "件",
+      "available_at_us": 20,
+      "evidence_ref": "sample-C"
+    }
+  ]
+}

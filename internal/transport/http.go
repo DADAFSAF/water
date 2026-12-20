@@ -3,6 +3,7 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
 
 	"database/sql"
 	"encoding/json"
@@ -12,10 +13,12 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/DADAFSAF/water/internal/budget"
 	"github.com/DADAFSAF/water/internal/core/model"
 	"github.com/DADAFSAF/water/internal/core/observation"
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/core/timeline"
+	"github.com/DADAFSAF/water/internal/task"
 )
 
 var publicationID = regexp.MustCompile("^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
@@ -35,14 +38,56 @@ type query struct {
 
 // Handler restricts publication reads to a server-configured scope.
 func Handler(store reader, ready func(context.Context) error, scope, token string) http.Handler {
-	return Routes(store, ready, []Client{{"default", token, scope, true, true}})
+	return Routes(store, ready, []Client{{Name: "default", Token: token, Scope: scope, Queries: true, Timeline: true}})
 }
 
 // Routes serves the API for clients validated at startup.
 func Routes(store reader, ready func(context.Context) error, clients []Client) http.Handler {
+	return TaskRoutes(store, ready, clients, nil)
+}
+
+// TaskRoutes adds the separately authorized evolution task when an engine is configured.
+func TaskRoutes(store reader, ready func(context.Context) error, clients []Client, apply task.Engine) http.Handler {
+	return TaskRoutesWithHistory(store, ready, clients, apply, nil)
+}
+
+// TaskRoutesWithHistory enables a server-bound source without extending legacy grants.
+func TaskRoutesWithHistory(store reader, ready func(context.Context) error, clients []Client, apply task.Engine, history *task.History) http.Handler {
+	return RunRoutes(store, ready, clients, apply, history, nil)
+}
+
+// RunRoutes adds opt-in asynchronous evolution to the synchronous handlers.
+func RunRoutes(store reader, ready func(context.Context) error, clients []Client, apply task.Engine, history *task.History, runs *task.Runner) http.Handler {
+	return (Directory{}).Routes(store, ready, clients, apply, history, runs)
+}
+
+// Routes adds configured directory operations.
+func (directory Directory) Routes(store reader, ready func(context.Context) error, clients []Client, apply task.Engine, history *task.History, runs *task.Runner) http.Handler {
 	keys := credentials(clients)
 	mux := http.NewServeMux()
 	documentation(mux)
+	directory.register(mux, keys)
+	if directory.Bindings != nil {
+		mux.HandleFunc(elapsedPublicationsPattern, keys.protect(directory.listElapsedPublications))
+	}
+	if directory.Bindings != nil && (directory.ObservationSources != nil || directory.SearchSources != nil) {
+		mux.HandleFunc(boundObservationsPattern, keys.protect(directory.readBoundObservations))
+		mux.HandleFunc(snapshotPattern, keys.protect(directory.readSnapshot))
+		mux.HandleFunc(currentObservationsPattern, keys.protect(directory.readBoundObservations))
+		if directory.ObservationSources != nil {
+			mux.HandleFunc(publishedMembersPattern, keys.protect(directory.readPublishedMembers))
+			mux.HandleFunc(elapsedPattern, keys.protect(directory.measureElapsed))
+			mux.HandleFunc(currentElapsedPattern, keys.protect(directory.measureElapsed))
+			mux.HandleFunc(elapsedPreviewPattern, keys.protect(directory.previewElapsed))
+		}
+	}
+	if apply != nil {
+		mux.Handle("POST /v1/tasks/evolution", keys.protect(keys.limitEvolution(evolutionTask(store, apply, history, runs))))
+	}
+	if runs != nil {
+		mux.Handle("GET /v1/runs/{id}", keys.protect(runStatus(runs, false)))
+		mux.Handle("POST /v1/runs/{id}/cancel", keys.protect(runStatus(runs, true)))
+	}
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -52,6 +97,18 @@ func Routes(store reader, ready func(context.Context) error, clients []Client) h
 		}
 		w.WriteHeader(http.StatusOK)
 	})
+	if directory.Bindings != nil && directory.CountSources != nil {
+		mux.HandleFunc(boundCountPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(currentCountPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(trendPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(currentCountDetailsPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(generateTemplatePattern, keys.protect(directory.generateTemplate))
+		mux.HandleFunc(previewTemplatePattern, keys.protect(directory.previewTemplate))
+		mux.HandleFunc(readTemplatePattern, keys.protect(directory.readTemplate))
+
+	}
+	mux.HandleFunc(memberSumPattern, keys.protect(sumMembers))
+	mux.HandleFunc(propertyPattern, keys.protect(readProperty))
 	mux.Handle("POST /v1/queries", keys.protect(observations))
 	mux.Handle("POST /v1/timeline", keys.protect(func(w http.ResponseWriter, r *http.Request) {
 		var q query
@@ -59,7 +116,7 @@ func Routes(store reader, ready func(context.Context) error, clients []Client) h
 			fail(w, r, "invalid request", http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), budget.Query)
 		defer cancel()
 		d, status := q.resolve(ctx, store, r.PathValue("scope"))
 		if status != http.StatusOK {
@@ -77,7 +134,10 @@ func Routes(store reader, ready func(context.Context) error, clients []Client) h
 			return
 		}
 	}))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-ID", rand.Text())
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (q query) resolve(ctx context.Context, store reader, scope string) (semantic.Definition, int) {
@@ -93,13 +153,16 @@ func (q query) resolve(ctx context.Context, store reader, scope string) (semanti
 		return semantic.Definition{}, http.StatusBadRequest
 	}
 	d, err := store.Read(ctx, scope, q.Publication)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, http.StatusNotFound
+	status := http.StatusOK
+	switch {
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		status = http.StatusGatewayTimeout
+	case errors.Is(err, sql.ErrNoRows):
+		status = http.StatusNotFound
+	case err != nil:
+		status = http.StatusServiceUnavailable
 	}
-	if err != nil {
-		return d, http.StatusServiceUnavailable
-	}
-	return d, http.StatusOK
+	return d, status
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {

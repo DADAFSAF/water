@@ -110,6 +110,7 @@ func visibleEvents(events []observation.Event, object string, at time.Time) ([]o
 }
 
 func (h *History) appendRounds(d semantic.Definition, rows []observation.Event) error {
+	open := false
 	for i, e := range rows {
 		if i > 0 && rows[i-1].Occurred.Equal(e.Occurred) && rows[i-1].Sequence == e.Sequence {
 			return fmt.Errorf("ambiguous sequence")
@@ -118,24 +119,25 @@ func (h *History) appendRounds(d semantic.Definition, rows []observation.Event) 
 		n := len(h.Rounds)
 		switch e.State {
 		case d.Start:
-			if n == 0 || !h.Rounds[n-1].End.IsZero() {
+			if !open || !e.Snapshot {
 				var r Round
 				if !e.Snapshot {
 					r.Start = e.Occurred
 				}
 				h.Rounds = append(h.Rounds, r)
+				open = true
 			}
 		case d.Target:
+			// A target snapshot ends the observed state, but cannot date its exit.
 			if e.Snapshot {
-				if n > 0 && h.Rounds[n-1].End.IsZero() {
-					h.Rounds[n-1].Start = time.Time{}
-				}
+				open = false
 				continue
 			}
 			if n == 0 {
 				h.Rounds = append(h.Rounds, Round{End: e.Occurred})
-			} else if h.Rounds[n-1].End.IsZero() {
+			} else if open {
 				h.Rounds[n-1].End = e.Occurred
+				open = false
 			}
 		default:
 			return fmt.Errorf("unknown state %q", e.State)

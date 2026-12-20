@@ -1,0 +1,68 @@
+[
+  {
+    "sku": "SKU-17",
+    "source": "catalog",
+    "id": "extra",
+    "revision": 2,
+    "category": "C",
+    "valid_from_us": 1767262860000000,
+    "valid_to_us": 1767263100000000,
+    "available_at_us": 1767264900000000,
+    "evidence_ref": "catalog/extra/v2"
+  },
+  {
+    "sku": "SKU-17",
+    "source": "catalog",
+    "id": "after",
+    "revision": 1,
+    "category": "A",
+    "valid_from_us": 1767263400000000,
+    "valid_to_us": 1767265200000000,
+    "available_at_us": 1767263460000000,
+    "evidence_ref": "catalog/after/v1"
+  },
+  {
+    "sku": "SKU-17",
+    "source": "catalog",
+    "id": "middle",
+    "revision": 1,
+    "category": "B",
+    "valid_from_us": 1767262200000000,
+    "valid_to_us": 1767263400000000,
+    "available_at_us": 1767264000000000,
+    "evidence_ref": "catalog/middle/v1"
+  },
+  {
+    "sku": "SKU-17",
+    "source": "catalog",
+    "id": "before",
+    "revision": 1,
+    "category": "A",
+    "valid_from_us": 1767261600000000,
+    "valid_to_us": 1767262200000000,
+    "available_at_us": 1767261600000000,
+    "evidence_ref": "catalog/before/v1"
+  },
+  {
+    "sku": "SKU-17",
+    "source": "catalog",
+    "id": "extra",
+    "revision": 1,
+    "category": "C",
+    "valid_from_us": 1767262740000000,
+    "valid_to_us": 1767263100000000,
+    "available_at_us": 1767264600000000,
+    "evidence_ref": "catalog/extra/v1"
+  },
+  {
+    "sku": "SKU-18",
+    "source": "catalog",
+    "id": "other",
+    "revision": 1,
+    "category": "D",
+    "valid_from_us": 1767261600000000,
+    "valid_to_us": 1767265200000000,
+    "available_at_us": 1767261660000000,
+    "evidence_ref": "catalog/other/v1"
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "version": "group-v1",
+  "cutoff_us": 30,
+  "facts": {"A": 5, "B": 3, "C": 7, "D": 7},
+  "steps": [
+    {"id": "opening", "members": ["A","B"], "reference": "snapshot-1", "expected": 8},
+    {"id": "closing", "members": ["A","C"], "reference": "snapshot-2", "expected": 12},
+    {"id": "detail", "failure": "source_timeout"}
+  ],
+  "candidate": {
+    "version": "group-v1",
+    "cutoff_us": 30,
+    "membership_changed": true,
+    "lines": [
+      {"id":"opening","members":["A","B"],"reference":"snapshot-1","value":8},
+      {"id":"closing","members":["A","C"],"reference":"snapshot-2","value":12},
+      {"id":"detail","failure":"source_timeout"}
+    ]
+  }
+}

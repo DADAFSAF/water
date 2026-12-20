@@ -1,0 +1,27 @@
+{
+  "definition": "namespace: demo\nsubject: product\nidentity: [sku]\naxis: listing\nstart: listed\ntarget: unlisted",
+  "values": [
+    "SKU-17"
+  ],
+  "at": "2026-01-01T10:45:00Z",
+  "events": [
+    {
+      "object": "SKU-17",
+      "id": "check-40",
+      "revision": 1,
+      "state": "listed",
+      "snapshot": true,
+      "occurred_at": "2026-01-01T10:40:00Z",
+      "available_at": "2026-01-01T10:40:00Z"
+    },
+    {
+      "object": "SKU-17",
+      "id": "check-0",
+      "revision": 1,
+      "state": "listed",
+      "snapshot": true,
+      "occurred_at": "2026-01-01T10:00:00Z",
+      "available_at": "2026-01-01T10:00:00Z"
+    }
+  ]
+}

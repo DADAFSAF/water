@@ -8,14 +8,14 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"path/filepath"
+
 	"strconv"
 	"strings"
 )
 
 const core = "github.com/DADAFSAF/water/internal/core/"
 
-var layers = map[string]int{"model": 0, "temporal": 0, "semantic": 1, "observation": 1, "timeline": 2, "metric": 2, "analysis": 3}
+var layers = map[string]int{"model": 0, "temporal": 0, "semantic": 1, "observation": 1, "timeline": 2, "metric": 2, "hierarchy": 2, "analysis": 3}
 
 type report struct {
 	files    *token.FileSet
@@ -29,30 +29,46 @@ func (r *report) issue(pos token.Pos, format string, args ...any) {
 
 func main() {
 	r := report{files: token.NewFileSet()}
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && path != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" || d.Name() == "testdata") {
-			return filepath.SkipDir
-		}
-		if !strings.HasSuffix(path, ".go") || d.IsDir() {
-			return nil
-		}
-		f, err := parser.ParseFile(r.files, path, nil, parser.ParseComments)
-		if err != nil {
-			return err
-		}
-		r.check(filepath.ToSlash(path), f)
-		return nil
-	})
+	count, err := r.scan(os.DirFS("."))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	fmt.Printf("checked %d Go files\n", count)
 	if r.failures != 0 {
 		os.Exit(1)
 	}
+}
+
+// Stat the root through the filesystem so a Windows junction is traversed.
+func (r *report) scan(root fs.FS) (int, error) {
+	count := 0
+	err := fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && path != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" || d.Name() == "testdata") {
+			return fs.SkipDir
+		}
+		if !strings.HasSuffix(path, ".go") || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(root, path)
+		if err != nil {
+			return err
+		}
+		f, err := parser.ParseFile(r.files, path, data, parser.ParseComments)
+		if err != nil {
+			return err
+		}
+		r.check(path, f)
+		count++
+		return nil
+	})
+	if err == nil && count == 0 {
+		return 0, fmt.Errorf("no Go files checked")
+	}
+	return count, err
 }
 
 func (r *report) check(path string, f *ast.File) {

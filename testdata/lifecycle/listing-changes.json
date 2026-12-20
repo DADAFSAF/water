@@ -1,0 +1,28 @@
+{
+  "definition": "namespace: demo\nsubject: product\nidentity: [sku]\naxis: listing\nstart: listed\ntarget: unlisted",
+  "values": [
+    "SKU-17"
+  ],
+  "initial_state": "listed",
+  "window_start_us": 1767261600000000,
+  "window_end_us": 1767264060000000,
+  "as_of_us": 1767264300000000,
+  "changes": [
+    {
+      "id": "relist",
+      "revision": 1,
+      "from": "unlisted",
+      "to": "listed",
+      "occurred_at_us": 1767263400000000,
+      "available_at_us": 1767264300000000
+    },
+    {
+      "id": "unlist",
+      "revision": 1,
+      "from": "listed",
+      "to": "unlisted",
+      "occurred_at_us": 1767262200000000,
+      "available_at_us": 1767262260000000
+    }
+  ]
+}

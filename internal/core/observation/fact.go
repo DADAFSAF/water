@@ -2,6 +2,7 @@ package observation
 
 import (
 	"errors"
+	"iter"
 	"reflect"
 	"sort"
 	"time"
@@ -38,7 +39,7 @@ func (f Fact) valid() bool {
 	return f.Value != nil && f.Value.TypeCode != "" && (!f.Value.Null || f.Value.Text == "")
 }
 
-type record struct{ source, id string }
+type record struct{ subject, source, id string }
 type version struct {
 	record
 	revision int
@@ -46,17 +47,40 @@ type version struct {
 
 // AsOf selects one subject's visible revisions before applying occurrence time.
 func AsOf(subject model.ObjectRef, at time.Time, facts []Fact) ([]Fact, error) {
+	return FactsAt(subject, at, at, facts)
+}
+
+// FactsAt resolves visible revisions for a separate effective time and knowledge cutoff.
+// Returned evidence values and keys are independent of the supplied facts.
+func FactsAt(subject model.ObjectRef, at, cutoff time.Time, facts []Fact) ([]Fact, error) {
+	rows, err := selectVisible(subject, at, cutoff, func(yield func(PropertyRecord) bool) {
+		for _, f := range facts {
+			if !yield(PropertyRecord{Fact: f}) {
+				return
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Fact, len(rows))
+	for i, row := range rows {
+		out[i] = row.clone().Fact
+	}
+	return out, nil
+}
+
+func selectVisible(subject model.ObjectRef, at, cutoff time.Time, facts iter.Seq[PropertyRecord]) ([]PropertyRecord, error) {
 	key, err := subject.Index()
-	if err != nil || at.IsZero() {
+	if err != nil || at.IsZero() || cutoff.IsZero() {
 		return nil, errors.New("missing subject or cutoff")
 	}
-	latest := make(map[record]Fact)
-	seen := make(map[version]Fact)
-	for _, f := range facts {
+	selected := newRevisionSet[PropertyRecord]()
+	for f := range facts {
 		if f.Available.IsZero() {
 			return nil, errors.New("missing availability")
 		}
-		if f.Available.After(at) {
+		if f.Available.After(cutoff) {
 			continue
 		}
 		ref, err := f.Subject.Index()
@@ -71,22 +95,17 @@ func AsOf(subject model.ObjectRef, at time.Time, facts []Fact) ([]Fact, error) {
 		}
 		f.Occurred = f.Occurred.UTC()
 		f.Available = f.Available.UTC()
-		id := record{f.Source, f.ID}
-		v := version{id, f.Revision}
-		if old, ok := seen[v]; ok && !reflect.DeepEqual(old, f) {
-			return nil, errors.New("conflicting revision")
-		}
-		seen[v] = f
-		if latest[id].Revision < f.Revision {
-			latest[id] = f
+		if err := selected.add(key, f.Fact, f); err != nil {
+			return nil, err
 		}
 	}
-	return ordered(latest, at), nil
+	return ordered(selected, at), nil
 }
 
-func ordered(latest map[record]Fact, at time.Time) []Fact {
-	out := make([]Fact, 0, len(latest))
-	for _, f := range latest {
+func ordered(selected revisionSet[PropertyRecord], at time.Time) []PropertyRecord {
+	out := make([]PropertyRecord, 0, len(selected.latest))
+	for _, v := range selected.latest {
+		f := selected.seen[v]
 		if !f.Retracted && !f.Occurred.After(at) {
 			out = append(out, f)
 		}
@@ -102,4 +121,26 @@ func ordered(latest map[record]Fact, at time.Time) []Fact {
 		return a.ID < b.ID
 	})
 	return out
+}
+
+type revisionSet[T any] struct {
+	latest map[record]version
+	seen   map[version]T
+}
+
+func newRevisionSet[T any]() revisionSet[T] {
+	return revisionSet[T]{latest: make(map[record]version), seen: make(map[version]T)}
+}
+
+func (s revisionSet[T]) add(subject string, f Fact, item T) error {
+	id := record{subject, f.Source, f.ID}
+	v := version{id, f.Revision}
+	if old, ok := s.seen[v]; ok && !reflect.DeepEqual(old, item) {
+		return errors.New("conflicting revision")
+	}
+	s.seen[v] = item
+	if s.latest[id].revision < f.Revision {
+		s.latest[id] = v
+	}
+	return nil
 }

@@ -64,6 +64,9 @@ func TestLifecycleAsOf(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !slices.Equal(h.IDs, []string{"E1", "E2"}) {
+			t.Fatalf("lost evidence: %v", h.IDs)
+		}
 		if got, ok := h.Elapsed(0); got != want || ok != known {
 			t.Fatalf("elapsed=%v known=%v", got, ok)
 		}

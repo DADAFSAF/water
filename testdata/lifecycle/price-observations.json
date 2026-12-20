@@ -1,0 +1,108 @@
+{
+  "mode": "observations",
+  "subject": {
+    "Namespace": "demo",
+    "TypeCode": "product",
+    "Key": [
+      {
+        "Name": "sku",
+        "Value": "SKU-17"
+      }
+    ]
+  },
+  "as_of": "2026-01-01T10:45:00Z",
+  "facts": [
+    {
+      "source": "catalog",
+      "id": "sale",
+      "revision": 2,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "price",
+      "value": {
+        "TypeCode": "cny_fen",
+        "Text": "7999"
+      },
+      "occurred_at": "2026-01-01T10:10:00Z",
+      "available_at": "2026-01-01T10:45:00Z",
+      "evidence_ref": "catalog/sale/v2"
+    },
+    {
+      "source": "catalog",
+      "id": "restore",
+      "revision": 1,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "price",
+      "value": {
+        "TypeCode": "cny_fen",
+        "Text": "10000"
+      },
+      "occurred_at": "2026-01-01T10:30:00Z",
+      "available_at": "2026-01-01T10:31:00Z",
+      "evidence_ref": "catalog/restore/v1"
+    },
+    {
+      "source": "catalog",
+      "id": "base",
+      "revision": 1,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "price",
+      "value": {
+        "TypeCode": "cny_fen",
+        "Text": "10000"
+      },
+      "occurred_at": "2026-01-01T10:00:00Z",
+      "available_at": "2026-01-01T10:01:00Z",
+      "evidence_ref": "catalog/base/v1"
+    },
+    {
+      "source": "catalog",
+      "id": "sale",
+      "revision": 1,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "price",
+      "value": {
+        "TypeCode": "cny_fen",
+        "Text": "8000"
+      },
+      "occurred_at": "2026-01-01T10:10:00Z",
+      "available_at": "2026-01-01T10:11:00Z",
+      "evidence_ref": "catalog/sale/v1"
+    }
+  ]
+}

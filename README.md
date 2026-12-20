@@ -9,21 +9,67 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 [对外接入指南](doc/external/README.md) · [公共类型与字段字典](doc/external/models.md) · [OpenAPI 3.1](doc/external/openapi.json)
 
+当前契约版本为 **1.19.0**。业务日请求数趋势在两期可比时返回半小时分段，尾段截止于共同覆盖终点。访问运行中服务的 `GET /openapi.json` 核对版本。Water 响应头 `X-Request-ID` 用于定位单次请求。接入方可按[生成说明](doc/external/clients.md#生成与调用)生成自己的客户端。
+
+## 本机复验入口
+
+- 属性历史与来源冲突、按发布选择成员路径见[外部契约](doc/external/README.md#property-history)。工作台入口在数据观察的对象快照。
+- `powershell.exe -NoProfile -File scripts/test-catalog.ps1` 自动建临时 PG、执行备份恢复演练和集成测试。需要同一套 PostgreSQL 客户端及服务端工具。测试归档随临时目录清理。
+- `Get-Content -Raw testdata/lifecycle/batch-review.json | go run ./cmd/water-verify-batch` 独立核对同批 PG 事实与 ES 记录。输入含合成样本，真实导出和归档放在仓库以外。详见[施工稿](doc/knowledge/业务语义与分析平台设计.md#batch-review)。
+
 ## 当前能运行什么
 
-仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。已支持只读 HTTP 时间线查询。CLI、外部业务 PG 与 ES 读取、工作台及 MCP 联调尚未交付。
+仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。已支持只读 HTTP 时间线查询。演化任务可选用[服务端绑定的 PostgreSQL 来源](doc/external/README.md#evolution-source)。[Water CLI](doc/external/clients.md#water-cli) 已接入[接口批量登记与冲突预览](doc/external/clients.md#openapi-接口批量登记)、定义、[发布历史与回退](doc/external/clients.md#发布历史与回退)、[范围统计与事实下钻](doc/external/clients.md#范围统计与事实下钻)、查询、分析与演化任务。通用外部查询及 MCP 尚待交付。工作台的对象快照、[轨迹分页与覆盖缺口](doc/knowledge/业务语义与分析平台设计.md#m05-6)和原始观测已用样本通过本地验收，实际业务来源仍需联调。
+
+工作台「对象与度量」支持[按定义查询生效版和按发布复查](doc/external/clients.md#按定义查询耗时与指定发布复查)。CLI 可通过 `catalog PROJECT [BEFORE] [--limit N]` 逐页查找定义与发布。每次按定义查询由 Water 选定本次生效发布，下载和复查使用结果中的发布 ID。
+
+[对象快照](doc/external/README.md#对象快照)通过已发布的 HTTP 来源绑定读取最新状态，支持声明过历史能力的来源按现场时点和可知截止回看。工作台分别展示观测时间和记录可见时间，并核对快照与原始观测的来源绑定，详见[回看验收](doc/knowledge/业务语义与分析平台设计.md#m06-1)。事件轨迹与分页原始观测可以分别读取。工作台「PG 统计 → 按定义查观测」和 [CLI](doc/external/clients.md#按定义查观测) 可独立查询 HTTP 或 ES 明细。每页重新解析生效发布，历史证据按原发布复查。
 
 例如，事件 A 在 10:00 可见，事件 B 在 10:40 发生、10:50 才可见。10:45 的查询只能返回 A。10:50 确认覆盖完整后，可以得到 2400 秒的间隔。重新查询 10:45 仍然只有 A。是否符合某项要求，由外部自行判断。
 
+[商品在售样例](doc/external/README.md#listing-example)演示两次在售快照能说明什么，以及如何用明确的上下架记录复核中间过程。
+
+[商品价格样例](doc/external/README.md#price-example)对照同一价格记录的迟到更正和两次独立调价，说明多档数值观测与二状态演化任务的边界。
+
+[库存流水样例](doc/external/README.md#stock-example)说明怎样识别出库重投、迟到和更正，以及原有余额在哪一步无法继续接续。
+
+[商品分类样例](doc/external/README.md#category-example)用同一商品对照两条归类证据和主分类迁移，验证撤回、迟到与历史回看。
+
+[订单历史归属样例](doc/knowledge/业务语义与分析平台设计.md#order-attribution)与[多层归属样例](doc/knowledge/业务语义与分析平台设计.md#order-hierarchy)用 Go 和隔离 PostgreSQL 对照订单发生时间、关系有效期和可知截止，核对分类、事业部、集团逐层归属的依据。当前仅供测试复核。
+
+[分类更正与报表影响](doc/knowledge/业务语义与分析平台设计.md#order-impact)对照四笔订单，区分金额变化、证据更新和不受影响的记录。
+
+[统计切片与事实分页](doc/external/README.md#统计切片与事实分页)分别显示汇总与明细的实际窗口和可知截止。相对业务日跨零点时，工作台识别续页窗口变化并重读明细首页。
+
+[耗时独立复核](doc/external/README.md#已发布耗时的只读验收命令)按手算清单检查微秒值、显示单位、来源记录和缺失原因。清单还可指定服务、契约、发布绑定 ID 和摘要，以及每条选中记录的模块和接口编号。运行 `go test -count=1 -v ./internal/acceptance` 复查反例，运行 `./scripts/test-catalog.ps1` 在临时 PG 验证[重复投递和分区变化](tests/integration/delivery_matrix_test.go)。普通查询不触发复核。
+
+[字段变化与未知结果](doc/external/README.md#field-drift)说明如何保留 PG 原始状态码、区分结果覆盖率和时间窗口覆盖、按 `require_complete` 控制失败率输出，以及根据来源字段诊断修正绑定并重新发布。
+
+[按发布查询成员汇总](doc/external/README.md#published-member-sum)从已登记的 HTTP 来源一次读取关系和单时点取值。选择「对象快照 → 按已发布来源汇总成员」，可复查实际发布、绑定摘要、关系修订与取值证据。
+
+[成员汇总试算](doc/external/README.md#member-sum)在工作台「对象快照」、HTTP 和 CLI 中使用调用方提供的单时点取值及关系修订。可切换成员时点并复核入选依据与缺口。
+
+[按指定结构时点重分组](doc/external/README.md#fixed-assignment)可在工作台、HTTP 和 CLI 中分别指定结构时点与可知截止，复核原接口、目标归属及关系修订。选择[按每条事实发生时的关系](doc/external/README.md#event-assignment)可观察同一窗口内换组前后的实际归属。默认查询继续按事实原归属统计。
+
+[业务日趋势](doc/external/README.md#按业务日对比请求数)支持在同一统计切片下对比相邻业务日的请求数，显示实际参与计算的窗口、版本和覆盖依据。[归属口径](doc/external/README.md#assignment-trend)与统计页一致，目录子级有未归属记录时只列已确认数量。任一业务日的最新进度有多条并列声明时，趋势查询返回 502。排查时按项目、窗口和可知截止核对来源进度。
+
+[分组与下钻](doc/external/README.md#请求数分组与下钻)沿用本次对比的可知截止。两期合并超过 200 组时保留总计，分组核对失败时工作台提示仍在展示上次结果。切回“不分组”直接使用本次总计。
+
+[关联记录](doc/knowledge/业务语义与分析平台设计.md#related-evidence-check)沿用所选趋势窗口和可知截止。工作台可单独查询日志、发布和实验，分别查看缺失项和已取得的证据。[历史观测与当前目录](doc/knowledge/业务语义与分析平台设计.md#m05-4)分开展示，点击来源接口编号可在新标签页核对现名。
+
+## 当前施工顺序
+
+模块和接口目录迁移已接入初始化脚本，PostgreSQL 存储支持按项目登记、读取和改名。HTTP 目录已支持登记、分页查询、单条读取与改名，登记、改名和查询目录时校验 Infra 项目。配置 Infra 后，按项目取数前也核对登记，见[入口对账](doc/knowledge/业务语义与分析平台设计.md#44-入口对账)。来源绑定已可随定义发布并按历史发布读取。来源管理 HTTP 已支持保存草稿、发布和按发布读取绑定。已发布来源可以经过服务端地址登记主动读取单页观测。统计与模板筛选会核对目录归属。工作台可[生成、手改、预览并发布 PG 明细模板](doc/knowledge/业务语义与分析平台设计.md#m05-3)，在「PG 统计」或 [CLI](doc/external/clients.md#pg-模板结果) 按定义查询确认稿。PG、ES 支持共享和独占来源，见[项目隔离配置](doc/external/README.md#project-isolation)。已接入按发布读取两条观测并计算耗时的 HTTP 路径。[独立服务测试](tests/integration/elapsed_service_test.go)已用固定样本核对发布、缺失证据和重启后回读。之后使用实际商城只读契约对账，使 Water 能按已发布的配置主动读取商城只读观测，复算同一订单的支付至收货耗时并返回证据。正式 Console 以上述 HTTP 结果为联调基准。[核心能力施工核对](doc/knowledge/业务语义与分析平台设计.md#water-construction-status)
+
 ## PostgreSQL 初始化与外部调用
 
-在仓库根目录用有建库权限的管理账号运行。请先确认目标实例上的同名库属于 Water。入口使用 psql 元命令和相对路径，保留 [migrations](migrations/) 目录，不能直接粘贴到 GUI 查询窗口。
+在仓库根目录用有建库权限的管理账号运行。请先确认目标实例上的同名库属于 Water。可单独复制整个 [sql](sql/) 目录。图形客户端连接目标库后依次执行 [schema.sql](sql/schema.sql) 和 [verify.sql](sql/verify.sql)。历史数据需另行备份，见[数据库重建说明](sql/README.md)。
 
 ```powershell
-psql -X -h 127.0.0.1 -p 5432 -U postgres -d postgres -f scripts/bootstrap-water.sql
+psql -X -h 127.0.0.1 -p 5432 -U postgres -d postgres -f sql/bootstrap-water.sql
 ```
 
-[初始化脚本](scripts/bootstrap-water.sql) 在缺库时创建 UTF8 数据库 water。建库单独提交，七项表迁移与摘要记录在同一事务中执行。重跑跳过已登记版本，摘要冲突停止。只对受信任的专用库使用。服务启动不建表。请使用已有的独立只读账号或在 psql 中首次配置如下账号，密码交互输入。
+[初始化脚本](sql/bootstrap-water.sql) 在缺库时创建 UTF8 数据库 water。建库单独提交，九项表迁移与摘要记录在同一事务中执行。重跑跳过已登记版本，摘要冲突停止。只对受信任的专用库使用。服务启动不建表。请使用已有的独立只读账号或在 psql 中首次配置如下账号，密码交互输入。
 
 ```sql
 \connect water
@@ -87,7 +133,20 @@ Windows 上将 PostgreSQL 的 `initdb`、`pg_ctl`、`createdb` 加入 PATH，在
 ./scripts/test-catalog.ps1
 ```
 
-脚本临时启动本机回环实例，创建 `water_test`，测试迁移重入、角色限制、并发发布、审计失败回滚与历史读取，正常退出时清理实例。这里发布的是 Water 语义定义。应用部署、机器操作由原服务负责。普通 Go 测试不包含这项集成验证。
+[商品上下架集成测试](tests/integration/listing_evolution_postgres_test.go)在临时 PostgreSQL 中使用真实发布目录和独立的只读来源角色，通过 HTTP 处理器调用 Water 取数和 Yi 演化。测试先后发布两版定义，核对旧版重放、跨范围拒绝和来源撤权后的恢复。目录与来源使用同一测试库中的不同 schema，未连接真实业务库。默认集成测试脚本还运行[独立服务测试](tests/integration/listing_service_test.go)，从当前源码构建一次 `waterd`，按原发布、新发布、原发布依次启动三个进程，通过本机回环 HTTP 核对发布绑定、重启重放、撤权恢复及实际链接的 Yi 版本。
+
+| 验证场景 | 从 Water 根目录执行 |
+| --- | --- |
+| [并发提交与取消](doc/knowledge/业务语义与分析平台设计.md#evolution-load)、[客户端配额](doc/knowledge/业务语义与分析平台设计.md#evolution-quota)、[数据库受阻时的双客户端并发](doc/knowledge/业务语义与分析平台设计.md#evolution-mixed-burst) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1` |
+| [双客户端交替提交和滚动过期](doc/knowledge/业务语义与分析平台设计.md#evolution-mixed-rolling) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -Rolling` |
+| [双客户端并发重试和滚动过期](doc/knowledge/业务语义与分析平台设计.md#evolution-rolling-burst) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -RollingBurst` |
+| [Console 语义配置](tests/integration/console_configuration_smoke_test.go)和[三端对账](tests/integration/console_parity_smoke_test.go) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -ConsoleSmoke`，先将 `WATER_SMOKE_CONSOLE_ROOT` 指向 Console 的 `frontend` 目录 |
+| [真实 ES 分页和故障隔离](doc/knowledge/业务语义与分析平台设计.md#m04-2) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -ElasticSmoke`，按 M04.2 预置隔离索引和只读凭据 |
+| [进程内存峰值](doc/knowledge/业务语义与分析平台设计.md#evolution-memory) | `pwsh -NoProfile -File ./scripts/measure-evolution-memory.ps1 -Burst 32`，改用 `-Burst 2` 对照 |
+| [多轮满载、过期和幂等键复用](doc/knowledge/业务语义与分析平台设计.md#evolution-memory-cycles) | `pwsh -NoProfile -File ./scripts/measure-evolution-memory.ps1 -Cycles 3` |
+| [单客户端大结果滚动过期](doc/knowledge/业务语义与分析平台设计.md#evolution-rolling) | `pwsh -NoProfile -File ./scripts/measure-evolution-memory.ps1 -Rolling` |
+
+`test-catalog.ps1` 临时启动本机回环实例，创建 `water_test`，测试迁移重入、角色限制、并发发布、审计失败回滚与历史读取，正常退出时清理实例。这里发布的是 Water 语义定义。应用部署、机器操作由原服务负责。普通 Go 测试不包含这项集成验证。
 
 ## 现有代码目录
 
@@ -95,16 +154,23 @@ Windows 上将 PostgreSQL 的 `initdb`、`pg_ctl`、`createdb` 加入 PATH，在
 Water/
 ├── internal/
 │   ├── core/
-│   │   ├── model/          Thing、ObjectRef、复合键编码
-│   │   ├── temporal/       时间区间与覆盖检查
-│   │   ├── semantic/       YAML 声明解析与结构校验
-│   │   ├── observation/    事件、修订、可见时间和覆盖记录
-│   │   └── timeline/       截止时点还原、去重、分轮与耗时
+│   │   ├── model/          Thing、ObjectRef、复合键、标量与属性类别
+│   │   ├── temporal/       时间区间、自然日、微秒换算与覆盖检查
+│   │   ├── semantic/       YAML 声明解析、本体与指标引用校验
+│   │   ├── observation/    事件、修订、记录归属更正与覆盖
+│   │   ├── timeline/       属性历史、轨迹、分轮与耗时
+│   │   ├── hierarchy/      有效关系索引、正反向基数核验
+│   │   ├── metric/         单位换算、时间角色筛选、聚合与覆盖说明
+│   │   └── analysis/       按目标范围选取来源汇总
+│   ├── budget/             同步查询、响应写入和客户端等待上限
+│   ├── query/              日窗口、查询截止和发布版本编排
 │   ├── catalog/            定义草稿、切换版本、读取发布快照的接口
 │   └── storage/postgres/   Water 自身的 PostgreSQL 存储实现
-├── migrations/              001～007 SQL、嵌入式迁移执行与摘要校验
+├── sql/                     数据库初始化、独立建表 SQL 与恢复核对
+├── migrations/              001～009 SQL、嵌入式迁移执行与摘要校验
 ├── testdata/lifecycle/      定义、观测、覆盖、独立预期
 ├── tests/integration/       PostgreSQL 目录与发布事务测试
+├── cmd/water/               通过 HTTP 调用已交付操作的 CLI
 ├── cmd/waterd/              HTTP 服务入口
 ├── scripts/                 建库、隔离测试与 Infra 打包
 ├── doc/
@@ -116,32 +182,26 @@ Water/
 
 ## 目标架构与目录归属
 
-![Water 六层目标架构](doc/knowledge/figures/water-overview.svg)
+![Water 六层职责与四类语义模型](doc/knowledge/figures/water-semantic-architecture.svg)
 
-六层划分服务职责。下表中的“规划”表示尚未创建的路径，随实际实现加入同一个 Go 模块。
+[当前施工步骤与手算样本](doc/knowledge/业务语义与分析平台设计.md#hierarchy-steps) · [目标项目目录](doc/knowledge/业务语义与分析平台设计.md#water-layout) · [内核依赖](doc/knowledge/业务语义与分析平台设计.md#core-dependencies) · [历史查询与 Yi 演化任务图](doc/knowledge/figures/water-yi-architecture.svg)
 
-| 服务职责 | 当前实现 | 规划目录 |
-|---|---|---|
-| L6 接入 | `cmd/waterd`、`internal/transport` | `cmd/water`、`internal/{bootstrap,config,authorization}`、`api/` |
-| L5 确定性计算 | 逐轮耗时由轨迹包提供 | `internal/core/analysis`、`internal/workflow` |
-| L4 查询与还原 | `internal/core/timeline` | `internal/query`、`internal/evidence` |
-| L3 定义与绑定 | `internal/catalog`、`internal/storage/postgres`、`migrations/` | 目录内扩展绑定、依赖和选版，按需增加 `internal/graph` |
-| L2 元模型 | `internal/core/{model,temporal,semantic,observation}` | `internal/core/metric`、`api/schemas` |
-| L1 外部只读适配 | 固定样本由测试加载 | `internal/source/{memory,postgres,elasticsearch}`、`tests/contract` |
-| 横向能力 | 元数据审计与集成测试 | `internal/{governance,telemetry,storage/filesystem}`、`tests/regression` |
+首个层级模型按项目、模块、接口下钻。历史查询由 Water 读取事实与时态归属。演化任务经 `internal/adapter/yi` 调用 Yi，计算单对象的时间次序与变化接续。Yi 独立维护并发布 Go Module 版本。Water 在 `go.mod` 固定依赖，构建时将所用的 Yi 代码编入 `waterd`。Infra 只部署 Water。首次构建须具备 Yi 仓库读取权限，在构建进程的 `GOPRIVATE` 中包含 `github.com/DADAFSAF/yi`，避免向公共代理和校验服务请求私有模块。已固定 Yi v1.2.0，用 `go test -count=1 ./internal/adapter/yi` 对照 Water 可见记录与 Yi 接续结果。`waterd` 已接入[同步演化任务](doc/external/README.md#evolution)，成功响应附带数据、规则、算法版本及输入输出摘要。可由调用方[留存和重放](doc/external/README.md#evolution-replay)。原时间线查询保持独立。
 
 内核按依赖划分为 K0 公共值、K1 语义与观测契约、K2 轨迹与度量、K3 数学分析。高层可引用低层。具体包归属和变更检查见 [AGENTS.md](AGENTS.md)。
 
-### 两条执行路径
+### 执行路径
 
-- 定义管理从声明校验进入 `catalog.Store`，由 `storage/postgres` 保存版本、发布记录和审计。七张元数据表见 [迁移目录](migrations/)，另有迁移校验表 `water_migrations`。
-- 目标查询路径从授权和版本解析开始，经外部绑定只读取数，规范化后交给内核，再返回度量和来源证据。未来的 `source/postgres` 与 `storage/postgres` 各自使用独立身份和连接池。
+- 定义管理由 `catalog.Store` 和 `storage/postgres` 保存修订与发布，表结构见[迁移目录](migrations/)。
+- [同步查询预算](internal/budget/time.go)为 50 秒。waterd 写响应上限为 65 秒，CLI 和本地工作台代理为 70 秒。生产代理需给响应传输预留时间。核对步骤见 [M08.2](doc/knowledge/业务语义与分析平台设计.md#m08-2)。
+- 查询由 `internal/query` 编排，外部来源使用独立只读身份，结果保留语义版本、时间边界与证据。
+- 演化由 `internal/task` 对调用方提交或服务端只读获取的变化选版，经适配器调用 Yi。HTTP 默认同步返回结果。工作台和 CLI 的 `run start` 显式请求[异步受理](doc/external/README.md#async-evolution)，只有取得 202 与有效 `run_id` 后才可查询或取消。同步演化和异步任务分别将请求或任务的上下文经适配器传入 Yi 的 `EvolveContext`，计算在检查点响应取消。[执行器](internal/task/runner.go)在进程内短期留存任务，来源负责迟到修正，Water 按需重新计算。详见[异步验收](doc/knowledge/业务语义与分析平台设计.md#async-http-check)。
 
 现有 Console、MCP、Agent、Harness、Infra 和实验平台各自维护其交互、编排、验证与实际动作。具体协作边界见实施方案第五章。
 
 ## 开发顺序与提交范围
 
-先完成语义绑定和来源契约，再接 PG、ES 与证据存储，随后补齐通用计算、统一入口和独立回归。各批次按实施方案第二章验收。
+先按实施方案第二章用内存样本验证层级、归属和聚合，再并行推进 Yi 任务对照与真实来源读取，最后核对各入口的结果与证据。
 
 提交源码、模块文件、迁移、脱敏样本、脚本和文档。运行证据、数据库文件、私有配置、密钥和编译产物留在本地，详见 [.gitignore](.gitignore)。
 

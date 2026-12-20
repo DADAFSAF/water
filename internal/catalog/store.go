@@ -10,6 +10,9 @@ import (
 // ErrConflict signals a stale revision or conflicting publication.
 var ErrConflict = errors.New("draft or publication changed")
 
+// ErrNoActivePublication means there is no release in the requested scope and time.
+var ErrNoActivePublication = errors.New("no active publication")
+
 // Change carries optimistic concurrency checks for a scope switch.
 type Change struct {
 	Definition, Scope, Actor, RequestID string

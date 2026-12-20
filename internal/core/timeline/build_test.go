@@ -58,3 +58,37 @@ func TestComposite(t *testing.T) {
 		t.Fatal("identity mismatch")
 	}
 }
+
+func TestFreshEntryDoesNotCompleteEarlierRound(t *testing.T) {
+	at := time.UnixMicro
+	coverage := observation.Coverage{Start: at(0), End: at(50), Available: at(50)}
+	for _, domain := range []string{"device", "job"} {
+		d := semantic.Definition{Namespace: "test", Subject: domain, Identity: []string{"id"}, Start: "A", Target: "B"}
+		event := func(id, state string, tick int64, snapshot bool) observation.Event {
+			return observation.Event{ID: id, Object: "X", State: state, Occurred: at(tick), Available: at(tick), Revision: 1, Snapshot: snapshot}
+		}
+		for _, tc := range []struct {
+			name   string
+			middle []observation.Event
+		}{
+			{"new entry", nil},
+			{"target snapshot", []observation.Event{event("snapshot", "B", 15, true)}},
+			{"late target after snapshot", []observation.Event{event("snapshot", "B", 15, true), event("target", "B", 17, false)}},
+		} {
+			t.Run(domain+"/"+tc.name, func(t *testing.T) {
+				rows := append([]observation.Event{event("start", "A", 10, false)}, tc.middle...)
+				rows = append(rows, event("restart", "A", 20, false), event("check", "A", 21, true), event("end", "B", 30, false))
+				h, err := Build(d, "X", rows, coverage, at(50))
+				if err != nil || len(h.Rounds) != 2 || !h.Rounds[0].Start.Equal(at(10)) || !h.Rounds[0].End.IsZero() {
+					t.Fatal(h, err)
+				}
+				if _, known := h.Elapsed(0); known {
+					t.Fatal("invented first end")
+				}
+				if elapsed, known := h.Elapsed(1); !known || elapsed != 10*time.Microsecond {
+					t.Fatal(h)
+				}
+			})
+		}
+	}
+}

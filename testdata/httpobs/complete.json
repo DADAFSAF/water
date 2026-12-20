@@ -1,0 +1,41 @@
+{
+  "object_id": "ORD-10482",
+  "start_us": 1796090400000000,
+  "end_us": 1796097600000000,
+  "as_of_us": 1796097600000000,
+  "start": {
+    "object_id": "ORD-10482",
+    "existence": "present",
+    "coverage": {
+      "complete": true
+    },
+    "items": [
+      {
+        "record_id": "pay-ORD-10482",
+        "object_id": "ORD-10482",
+        "revision": 1,
+        "occurred_at_us": 1796090400000000,
+        "available_at_us": 1796090401000000,
+        "retracted": false
+      }
+    ]
+  },
+  "end": {
+    "object_id": "ORD-10482",
+    "existence": "present",
+    "coverage": {
+      "complete": true
+    },
+    "items": [
+      {
+        "record_id": "receipt-ORD-10482",
+        "object_id": "ORD-10482",
+        "revision": 1,
+        "occurred_at_us": 1796094060000000,
+        "available_at_us": 1796094061000000,
+        "retracted": false
+      }
+    ]
+  },
+  "expected_seconds": 3660
+}

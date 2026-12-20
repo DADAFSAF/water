@@ -8,7 +8,13 @@
 2. 调用方在自己的环境中配置 WATER_BASE_URL 和 WATER_TOKEN。地址示例为 http://127.0.0.1:8096，跨机器通过 HTTPS 代理访问。禁止在浏览器或代码仓库中分发服务令牌。
 3. 访问 GET /docs 查看本机内置 Swagger UI，试调已关闭。GET /openapi.json 返回此次构建的契约。两个入口均免鉴权，必要时在网关限制可访问范围。不要在页面输入密钥。
 4. 下载并固定契约版本。由消费方选择生成器，生成代码保留在消费方。升级时用接入指南中的样例验证字段大小写、时间和空值。
-5. 调用时携带 Authorization Bearer 令牌。按 HTTP 状态判断成败。服务只处理提交的观测，来源授权由调用方负责。
+5. 调用时携带 Authorization Bearer 令牌。按 HTTP 状态判断成败。内联查询使用调用方提交的观测。发布查询按服务端登记的绑定读取数据。
+
+### 项目定位失败
+
+配置 `WATER_INFRA_URL` 后，凭据范围先于项目登记检查。目录列表、单条目录记录、耗时发布列表、耗时与 PG 模板试算，以及按定义或发布读取业务数据时，每次有效请求核对一次项目登记。项目不存在返回 404（`project not found`），登记服务异常或身份不符返回 503（`project lookup unavailable`）。两者都停止读取，不切换项目或来源。未配置 Infra 的独立读取保留原凭据范围和绑定校验，无法感知 Infra 撤销。
+
+CLI 失败时退出码为 1，诊断写入标准错误，标准输出为空。工作台耗时查询清除旧结果，分别提示项目未登记或暂时无法核对登记。
 
 ## Water 服务端配置
 
@@ -24,7 +30,203 @@ WATER_DSN 仍必填。认证配置选择一种，修改后重启。
 ]
 ```
 
-name 是唯一的服务标识。queries 授权 POST /v1/queries，timeline 授权 POST /v1/timeline。未配置的权限默认关闭，至少启用一项。scope 限制发布 UUID 的目录读取，不证明内联定义或调用方提供的数据属于该范围。令牌与名称均不可重复。失效令牌返回 401，有效令牌越权返回 403。
+name 是唯一的服务标识。queries 授权 POST /v1/queries 和 POST /v1/queries/member-sum，timeline 授权 POST /v1/timeline。evolution 授权 POST /v1/tasks/evolution，仅支持 WATER_CLIENTS 显式开启。未配置的权限默认关闭，至少启用一项。scope 限制发布 UUID 的目录读取，不证明内联定义或调用方提供的数据属于该范围。令牌与名称均不可重复。失效令牌返回 401，有效令牌越权返回 403。
+
+## Water CLI
+
+在 Water 根目录执行 `go run ./cmd/water --help` 查看命令。CLI 从内嵌 OpenAPI 解析操作、HTTP 方法和路径。设好 `WATER_BASE_URL` 和 `WATER_TOKEN`，仅下载契约时可省略令牌。CLI 允许 HTTPS 和回环 HTTP，禁止重定向。CLI 的 HTTP 等待上限为 70 秒。普通业务查询共享 50 秒执行预算，waterd 写响应上限 65 秒。本地工作台代理的上游等待上限为 70 秒。生产代理另行配置。异步演化受理后按任务时限执行，关闭提交或轮询连接不会自动取消任务。
+
+```powershell
+$env:WATER_BASE_URL = 'http://127.0.0.1:8096'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+go run ./cmd/water contract
+Get-Content -Raw testdata/lifecycle/facts-request.json | go run ./cmd/water query
+Get-Content -Raw testdata/lifecycle/request.json | go run ./cmd/water query --mode timeline
+Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cmd/water query --mode member-sum
+```
+
+有请求体的操作从标准输入读取一份最多 1 MiB 的 UTF-8 JSON。成功时标准输出保留服务端 JSON。HTTP 状态与 `X-Request-ID` 写入标准错误，失败时退出非零。业务请求设置 `Accept: application/json`，处理器拒绝请求时返回 `code`、`message` 和 `status`。发布请求体的 `request_id` 由调用方提供，用于业务幂等，与每次请求的追踪 ID 独立。
+
+- `catalog PROJECT [BEFORE] [--limit N]` 列出耗时发布，每次读取一页。默认 30 条，页长可选 1 至 100。下一页使用上页的 `next_before`，缺少该字段时停止。项目查询需匹配 scope 并具备 queries。配置管理需 directory，试算需两者同时开启。
+- `model show PROJECT CODE` 读取草稿，`model import PROJECT CODE` 提交保存请求，`model preview PROJECT CODE` 提交耗时试算请求，`model publish PROJECT DEFINITION_ID` 提交含修订号和幂等键的发布请求。输入模型见 [OpenAPI](openapi.json)。
+- `query --mode published-member-sum PROJECT PUBLICATION DATASET` 使用[已发布的成员求和声明](README.md#published-member-sum)，请求仅传组编号和三个时点，凭据需要该项目的 queries 权限。
+- `query --mode member-sum` 使用[调用方提供的成员关系和固定时点取值](README.md#member-sum)，只需要查询权限。更改成员时点时保留样本与可知截止。
+- `query --mode elapsed PROJECT PUBLICATION` 读取耗时。将模式改为 `snapshot` 或 `observations` 时在发布 ID 后追加数据集。请求体按各自操作提供。
+- 使用 `query --mode snapshot PROJECT PUBLICATION DATASET` 回看时可提交 `{"object_id":"X","at_us":36000000000,"as_of_us":36300000000}`。省略两个时间字段读取最新可见状态，不能使用 `null` 代替省略。详情与原始观测对账时沿用响应的可知截止，核对同一发布、数据集、绑定编号和摘要。参见[对象快照](README.md#对象快照)。
+- `analyze PROJECT DEFINITION_ID DATASET` 提交[业务日趋势请求](README.md#按业务日对比请求数)。
+- `run start KEY` 提交演化任务并指定异步模式。CLI 只接受 HTTP 202 和仅含 `run_id` 的 JSON 回执。与工作台一致，编号为 1 至 128 个英文字母、数字、下划线或连字符。CLI 最多接受 4 KiB 的回执。遇到同步 200 或无效回执时以非零状态退出，标准输出为空，不自动重发。重试同一请求时复用同一幂等键。用返回的 ID 执行 `run show ID` 或 `run cancel ID`。任务失败时核对 [PG 轨迹的起点与覆盖](README.md#pg-轨迹的起点与覆盖)中的 `problem.code`。仅在 `coverage.complete` 为真时使用返回的 `closed_intervals`，缺少闭合区间时无法确认完整耗时。
+
+### 按定义查询耗时与指定发布复查
+
+先用 `catalog` 找到度量。每行的 `definition_id` 指向定义，`publication_id` 指向一次发布。一个定义可以有多条发布记录。示例使用列表第一条记录的定义，请将 demo 换成已登记的项目 ID，按实际需要选择定义编码。
+
+```powershell
+$project = 'demo'
+$raw = go run ./cmd/water catalog $project --limit 10
+if ($LASTEXITCODE) { throw '读取耗时发布失败' }
+$page = $raw | ConvertFrom-Json
+if (-not $page.items.Count) { throw '没有耗时发布' }
+if ($page.next_before) {
+    go run ./cmd/water catalog $project $page.next_before --limit 10
+    if ($LASTEXITCODE) { throw '读取下一页失败' }
+}
+$definition = $page.items[0].definition_id
+$body = @{ object_id = 'ORD-10482'; start_us = 1796090400000000; end_us = 1796097600000000; as_of_us = 1796097600000000 } | ConvertTo-Json -Compress
+$rawResult = $body | go run ./cmd/water query --mode current-elapsed $project $definition
+if ($LASTEXITCODE) { throw '读取生效版失败' }
+$result = $rawResult | ConvertFrom-Json
+$body | go run ./cmd/water query --mode elapsed $project $result.publication_id
+if ($LASTEXITCODE) { throw '按发布复查失败' }
+```
+
+`current-elapsed` 每次请求重新解析生效发布。没有生效发布时返回 404。即使目录里还有旧发布，也不会自动改查历史版本。工作台「对象与度量」默认保留“指定发布版本”，切换到“按定义查生效版”后按定义编号选择。留存与翻页使用结果的实际发布 ID，复查时还需要原对象、时间窗口、可知截止和当时的输入依据。指定发布固定了配置，来源补录或修订仍可能影响复查。
+
+### 按定义查观测
+
+`query --mode current-observations PROJECT DEFINITION DATASET` 读取当前发布绑定的 HTTP 或 ES 明细，要求项目的查询凭据。示例中的定义 ID、项目、对象、数据集请换成登记值。
+
+```powershell
+$definition = $env:WATER_DEFINITION_ID
+$inputPage = @{ object_id = 'host-8'; day = '1970-01-05'; time_zone = 'UTC'; page_size = 20 }
+$result = $inputPage | ConvertTo-Json -Compress | go run ./cmd/water query --mode current-observations demo $definition logs
+if ($LASTEXITCODE) { throw '读取观测失败' }
+$page = $result | ConvertFrom-Json
+if ($page.page.next_cursor) {
+    $inputPage.cursor = $page.page.next_cursor
+    $inputPage | ConvertTo-Json -Compress | go run ./cmd/water query --mode current-observations demo $definition logs
+}
+```
+
+默认续页只带回游标和原始条件。显式指定 `as_of_us` 时每页保持同一截止。需要指定发布时用 `query --mode observations PROJECT PUBLICATION DATASET`。具体时间和失效处理见[原始观测分页](README.md#原始观测分页)。
+
+### 范围统计与事实下钻
+
+三个模式复用已有[统计切片与事实分页](README.md#统计切片与事实分页)契约。CLI 将标准输入里的 JSON 交给 Water，统计和排序均由 PG 完成。
+
+- `query --mode count PROJECT DEFINITION DATASET` 按当前生效的定义取全范围统计。省略模块和接口即查项目，添加 `module_id` 后查模块，再添加 `endpoint_id` 后查接口。
+- `query --mode details PROJECT DEFINITION DATASET` 按当前生效的定义查一页统计事实。先检查汇总的 `details_supported`，再传 `page` 和 `page_size`。页码从 1 开始，页长 1 至 200。按 `has_more` 决定是否继续翻页。比较相邻页的 `start_us` 和 `end_us`，实际窗口改变时从第一页开始。保留本次响应的 `as_of_us` 用于独立复查，普通翻页仍按原请求条件查询。
+- `query --mode published-count PROJECT PUBLICATION DATASET` 按指定发布复查统计。发布 ID 固定定义与绑定。要复查相同可见范围，还应使用首次返回的绝对窗口和可知截止。来源缺少历史修订时无法保证重建原数据。
+
+下面示例沿用当前项目的凭据，需设置 `WATER_DEFINITION_ID`。项目、数据集、模块和接口编号请换成实际登记值。
+
+```powershell
+$definition = $env:WATER_DEFINITION_ID
+$filter = @{ day = '2026-12-01'; time_zone = 'Asia/Shanghai'; module_id = '1'; endpoint_id = '101' }
+$result = $filter | ConvertTo-Json -Compress | go run ./cmd/water query --mode count demo $definition requests
+if ($LASTEXITCODE) { throw '范围统计失败' }
+$summary = $result | ConvertFrom-Json
+$window = @{ start_us = $summary.start_us; end_us = $summary.end_us; as_of_us = $summary.as_of_us; module_id = '1'; endpoint_id = '101' }
+$window | ConvertTo-Json -Compress | go run ./cmd/water query --mode published-count demo $summary.publication_id requests
+if ($summary.details_supported) {
+    $page = $window + @{ page = 1; page_size = 50 }
+    $page | ConvertTo-Json -Compress | go run ./cmd/water query --mode details demo $definition requests
+}
+```
+
+使用 `count` 或 `published-count` 时，可只在汇总请求体添加 `"require_complete": true`。检查 `coverage.complete` 判断时间窗口，再看 `statistics.unknown` 和 `statistics.result_coverage` 核对结果覆盖。无请求时没有结果覆盖率，只有未知请求时覆盖率为零。两者都没有失败率。明细和趋势请沿用未添加该字段的窗口。
+
+明细请求会重新解析发布。对账时先核对 `publication_id`、`start_us` 和 `end_us`。不同则重新查询。即使相同，分页和汇总的可知截止也可能不同。需按同一截止复查时用各自返回的绝对窗口与指定的 `as_of_us` 查询，不能把查询开始时间当作来源水位。返回模块层要移除 `endpoint_id` 和接口专用的 `min_duration_us`，返回项目层再移除 `module_id`。跨模块错配返回 404，页长越界返回 400。
+
+按[指定结构时点重分组](README.md#fixed-assignment)时，保留原有事实窗口，用同一组微秒值查询汇总和明细。下面对应隔离测试的 UTC 1970-01-04，结构时点 10:03，可知截止 10:05。环境需具备对应的关系视图和已发布定义。
+
+```powershell
+$fixed = @{ day = '1970-01-04'; time_zone = 'UTC'; structure_at_us = 295380000000; as_of_us = 295500000000 }
+$fixed | ConvertTo-Json -Compress | go run ./cmd/water query --mode count demo $definition requests
+($fixed + @{ module_id = '2'; page = 1; page_size = 20 }) | ConvertTo-Json -Compress | go run ./cmd/water query --mode details demo $definition requests
+```
+
+将 `as_of_us` 改为 `295440000000` 可回看 10:04。工作台进入「PG 统计」，在「归属口径」选择「按指定结构时点重分组」，填写同一组时点再查询。切回「按事实原归属」后重新查询。比对时保留两次响应与各自的发布和绑定引用。
+
+选择[按每条事实发生时的关系](README.md#event-assignment)时，只填可知截止。以下例子使用联调样本的业务日。将 `$project`、`$definition` 和 `$publication` 设为对应的项目、定义和发布编号，保持当前发布与复查发布一致。
+
+```powershell
+$eventQuery = @{ day = '1970-01-05'; time_zone = 'UTC'; assignment_at_event = $true; as_of_us = 381900000000 }
+$eventQuery | ConvertTo-Json -Compress | go run ./cmd/water query --mode count $project $definition requests
+$eventQuery | ConvertTo-Json -Compress | go run ./cmd/water query --mode published-count $project $publication requests
+($eventQuery + @{ page = 1; page_size = 20 }) | ConvertTo-Json -Compress | go run ./cmd/water query --mode details $project $definition requests
+```
+
+[对比前一业务日](README.md#assignment-trend)时使用相同的归属参数。以下示例在两天都按事件发生时归属，筛选目标模块 1。
+
+```powershell
+($eventQuery + @{ module_id = '1' }) | ConvertTo-Json -Compress | go run ./cmd/water analyze $project $definition requests
+```
+
+读取 `analyze` 输出时先看两期 `version`、实际起止时间和 `coverage`，再看 `reason`。上期确认为零时只读 `delta`，任一期 `count` 为 `null` 时保留缺数。遇到 502 可检查[两日进度](README.md#按业务日对比请求数)是否存在同一时刻的多条最新声明，同时检查来源可用性。
+
+### OpenAPI 接口批量登记
+
+使用具备目录操作能力的令牌。先在工作台选择 Infra 项目并创建模块，确认模块编号和有效时间。下面以项目 demo、模块 12、从 Unix 微秒 0 起生效为例。有限期模块须在开始时间后追加结束时间，区间左闭右开。
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$spec = Get-Content -Raw -Encoding utf8 ./service.yaml
+$spec | go run ./cmd/water endpoints preview demo 12 0
+# 核对 items、conflicts 和项目后执行
+$spec | go run ./cmd/water endpoints import demo 12 0
+```
+
+CLI 从单份 OpenAPI 3 JSON 或 YAML 提取内联 paths 下的 HTTP 操作。优先取 summary 为名称，其次为 operationId、方法加路径。保留 description。忽略 servers 和参数定义，不读取外部引用，不执行被登记的接口。路径或操作使用引用时请先展开。单份输入最多 8 MiB，提取后每批 1 至 500 项，请求体最多 1 MiB。批内重复操作直接拒绝。
+
+两个命令都调用 `POST /v1/projects/{project}/modules/{module}/endpoint-imports`。预览使用 `apply=false`，显式提交使用 `apply=true`。例子如下。
+
+```json
+{"apply":false,"active_from_us":0,"items":[{"name":"查看记录","description":"按编号读取","method":"GET","path":"/records/{id}"}]}
+```
+
+- 同一模块内，生效区间有交集、方法相同、路径相同的操作标为 conflict。路径参数改名仍算同一路径。返回最早的冲突编号。同名、不同方法或相邻有效期可独立登记。
+- 预览返回 new 或 conflict，仅读取目录。提交时重新检查，发现任何冲突返回 HTTP 409，整批不写入。此时请重新预览查看完整清单。成功返回 created 和服务端生成的字符串编号。重复提交不会更新旧接口。该策略仅用于批量登记。
+
+### PG 模板结果
+
+`template generate PROJECT` 和 `template preview PROJECT` 使用项目目录凭据生成或试算 [PG 明细模板](README.md#postgresql-明细模板)。预览限第 1 页、1 至 20 条。保存并发布确认稿后，用查询凭据执行 `query --mode sql-results PROJECT DEFINITION DATASET`。请求只提交参数，服务端解析当前发布与绑定。普通查询不接收 SQL 或绑定内容。
+
+以下命令使用联调样本，定义 ID 取自保存回执。实际调用请使用已发布模板的项目与数据集。
+
+```powershell
+$definition = $env:WATER_DEFINITION_ID
+$window = @{ start_us = 86400000000; end_us = 172800000000; as_of_us = 172800000000; page = 1; page_size = 20 }
+$window | ConvertTo-Json -Compress | go run ./cmd/water query --mode sql-results demo $definition rows
+```
+
+按 `fields` 的顺序解读每一行 `rows`。核对 `publication_id` 和 `dataset`。过滤参数使用字符串字典，键与模板声明完全一致。每次翻页重新解析定义，指定 `as_of_us` 只固定可见截止。
+
+### 耗时单位与历史证据
+
+OpenAPI 1.9.0 新增可选的错误详情 `drift` 和统计明细 `outcome_raw`。重新生成客户端后，可按[字段变化与未知结果](README.md#field-drift)展示受影响的字段和原始状态码。旧响应缺少这两个字段时沿用通用错误和结果分类。
+
+从 OpenAPI 1.8.0 起，保存草稿时可以指定 `elapsed.unit`。取值为微秒 `us`、毫秒 `ms`、秒 `s`、分钟 `min`、小时 `h`。省略时按微秒处理。窗口和可知截止仍使用 Unix 微秒。
+
+```json
+{"elapsed":{"start_dataset":"payment","end_dataset":"receipt","unit":"min"}}
+```
+
+上例是草稿片段。预览按草稿修订取单位，查询按发布快照取单位。耗时 61 分钟时，精确值 `elapsed_us` 为 3660000000，`elapsed_unit` 为 `"min"`，`elapsed_value` 为字符串 `"61"`。换算值四舍五入到小数点后最多 12 位，去除末尾小数零。继续计算使用原始微秒。无法计算时两个数值均为 null，保留单位和原因。导入旧留存文件时，缺少这两个新增字段按原微秒值复核。
+
+### 发布历史与回退
+
+在工作台「语义配置」读取已发布定义，点击「查看发布差异与历史」。默认对照已保存草稿，选择历史发布后对照当时的来源与角色。查看或取消均不改变版本。回退需要确认。服务端会重新核对项目、定义、绑定摘要、来源登记、草稿修订和预期生效发布。
+
+以下命令使用项目 ID、定义 UUID 和目标历史发布 UUID。先通过 `model show PROJECT CODE` 读取当前草稿。后续命令中的 DEFINITION 使用返回的 definition_id。
+
+- `model history PROJECT DEFINITION [BEFORE]` 读取发布历史，默认每页 30 条。下一页传上页的 next_before。相同版本可有多条发布记录。
+- `model inspect PROJECT DEFINITION PUBLICATION` 返回持久化声明、来源、版本 ID、修订和 compatible。这里的兼容性仅核对当前只读资源登记及映射，不发起业务查询，也不保证来源在线。
+- `model rollback PROJECT DEFINITION` 从标准输入读取 JSON。target_publication 取自历史记录，expected_publication 取当前 active_publication，revision 取**当前草稿修订**。每次新操作指定独立 request_id。
+
+```json
+{
+  "target_publication": "11111111-1111-4111-8111-111111111111",
+  "expected_publication": "22222222-2222-4222-8222-222222222222",
+  "revision": 3,
+  "request_id": "review-restore-001"
+}
+```
+
+上述命令分别使用 `/v1/projects/{project}/definitions/{definition}` 下的 `GET /history`、`GET /history/{publication}` 和 `POST /rollback`。成功返回 201、新 publication_id、复用的 version_id 和 active_revision。历史发布和当前草稿保留。目标与当前版本相同或修订落后时返回 409，需重读。旧绑定不兼容时返回 422。请求结果不明时先查历史再决定是否重试。
+
+## Console 类型生成
+
+在相邻的统一控制台仓库 `frontend` 目录运行 `yarn water:types`。需要 Bun 提供 bunx。脚本按操作抽取本仓库 OpenAPI 和引用模型，用 openapi-typescript 7.10.1 生成到 `src/features/water/generated`。执行 `yarn water:types --check` 核对生成结果，再运行 `yarn typecheck`。目前接入发布快照、耗时发布列表、按定义及按发布读取耗时、当前观测、PG 模板结果、业务日趋势、历史列表、版本详情与回退。运行时仍检查返回对象、时间和证据。
 
 ## 生成与调用
 
@@ -36,7 +238,7 @@ uvx --from openapi-python-client==0.27.1 openapi-python-client generate --path w
 bunx openapi-typescript@7.10.1 water.json -o water.d.ts
 ```
 
-Python 生成客户端和模型，调用项目需安装 httpx、attrs 和 python-dateutil。以下代码使用[观测请求](../../testdata/lifecycle/facts-request.json)，将样例复制到当前目录。
+Python 生成客户端和模型，调用项目需安装 httpx、attrs 和 python-dateutil。示例使用 `sync_detailed` 获取状态与响应头。该版本生成器遇到同时声明纯文本和 JSON 的错误时可能将 `parsed` 解析成字符串。需要结构化错误时，先检查响应媒体类型，再读取 `content`。以下代码使用[观测请求](../../testdata/lifecycle/facts-request.json)，将样例复制到当前目录。
 
 ```python
 import json
@@ -48,11 +250,16 @@ from water_client.models import ObservationRequest
 
 body = ObservationRequest.from_dict(json.loads(Path("facts-request.json").read_text("utf-8")))
 with AuthenticatedClient(base_url=os.environ["WATER_BASE_URL"],
-                         token=os.environ["WATER_TOKEN"]) as client:
+                         token=os.environ["WATER_TOKEN"],
+                         headers={"Accept": "application/json"}) as client:
     response = query_observations.sync_detailed(client=client, body=body)
+    request_id = response.headers.get("X-Request-ID", "unknown")
     if response.status_code != 200:
-        raise RuntimeError(f"Water HTTP {response.status_code}")
-    print(response.parsed)
+        code = "unknown"
+        if response.headers.get("content-type", "").split(";")[0] == "application/json":
+            code = json.loads(response.content).get("code", "unknown")
+        raise RuntimeError(f"Water HTTP {response.status_code} code={code} request_id={request_id}")
+    print(request_id, response.parsed)
 ```
 
 TypeScript 命令只生成类型。以下函数在服务端调用，base 为不含尾斜杠的地址。
@@ -69,7 +276,8 @@ export async function observe(base: string, token: string, body: Models["Observa
                "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body)
   });
-  if (!result.ok) throw new Error("Water HTTP " + result.status);
+  const requestId = result.headers.get("X-Request-ID") ?? "unknown";
+  if (!result.ok) throw new Error("Water HTTP " + result.status + " request_id=" + requestId);
   return result.json();
 }
 ```

@@ -1,0 +1,54 @@
+{
+  "subject": {
+    "Namespace": "lab",
+    "TypeCode": "unit",
+    "Key": [
+      {
+        "Name": "id",
+        "Value": "01"
+      }
+    ]
+  },
+  "property": {
+    "Name": "phase",
+    "Type": {
+      "Code": "phase",
+      "Kind": "text"
+    },
+    "Mutability": "mutable"
+  },
+  "at_us": 20,
+  "as_of_us": 30,
+  "records": [
+    {
+      "source": "a",
+      "id": "1",
+      "revision": 1,
+      "occurred_at_us": 10,
+      "available_at_us": 10,
+      "text": "ready",
+      "evidence_ref": "a1",
+      "change": true
+    },
+    {
+      "source": "b",
+      "id": "1",
+      "revision": 1,
+      "occurred_at_us": 10,
+      "available_at_us": 15,
+      "text": "waiting",
+      "evidence_ref": "b1",
+      "change": false
+    },
+    {
+      "source": "a",
+      "id": "1",
+      "revision": 2,
+      "occurred_at_us": 10,
+      "available_at_us": 35,
+      "text": "waiting",
+      "evidence_ref": "a2",
+      "change": true
+    }
+  ]
+}

@@ -23,6 +23,7 @@ type Value struct {
 	TypeCode string // 引用已发布的类型定义
 	Text     string // 由类型解析器校验的规范值
 	Null     bool
+	Unit     string `json:",omitempty"` // 来源显式单位，缺省时由绑定决定
 }
 
 // Thing pairs a stable identity with observed properties.

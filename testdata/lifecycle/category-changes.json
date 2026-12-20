@@ -1,0 +1,28 @@
+{
+  "definition": "namespace: demo\nsubject: product\nidentity: [sku]\naxis: primary_category\nstart: A\ntarget: B",
+  "values": [
+    "SKU-17"
+  ],
+  "initial_state": "A",
+  "window_start_us": 1767261600000000,
+  "window_end_us": 1767263700000000,
+  "as_of_us": 1767264000000000,
+  "changes": [
+    {
+      "id": "back-to-A",
+      "revision": 1,
+      "from": "B",
+      "to": "A",
+      "occurred_at_us": 1767263400000000,
+      "available_at_us": 1767263460000000
+    },
+    {
+      "id": "move-to-B",
+      "revision": 1,
+      "from": "A",
+      "to": "B",
+      "occurred_at_us": 1767262200000000,
+      "available_at_us": 1767264000000000
+    }
+  ]
+}

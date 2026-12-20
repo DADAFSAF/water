@@ -10,17 +10,19 @@ import (
 
 // Client binds a service credential to a publication scope and allowed operations.
 type Client struct {
-	Name     string
-	Token    string
-	Scope    string
-	Queries  bool
-	Timeline bool
+	Name      string
+	Token     string
+	Scope     string
+	Queries   bool
+	Timeline  bool
+	Evolution bool
+	Directory bool
 }
 
 // Clients accepts either one legacy credential or an explicit JSON array.
 func Clients(raw, scope, token string) ([]Client, error) {
 	if raw == "" {
-		return validate([]Client{{"default", token, scope, true, true}})
+		return validate([]Client{{Name: "default", Token: token, Scope: scope, Queries: true, Timeline: true}})
 	}
 	var clients []Client
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -33,7 +35,7 @@ func Clients(raw, scope, token string) ([]Client, error) {
 func validate(clients []Client) ([]Client, error) {
 	names, tokens := map[string]bool{}, map[string]bool{}
 	for _, c := range clients {
-		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Scope) == "" || (!c.Queries && !c.Timeline) {
+		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Scope) == "" || (!c.Queries && !c.Timeline && !c.Evolution && !c.Directory) {
 			return nil, errors.New("missing client name, scope or permission")
 		}
 		if len(c.Token) < 32 || strings.ContainsAny(c.Token, " \t\r\n") || names[c.Name] || tokens[c.Token] {
@@ -67,12 +69,24 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 			fail(w, r, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		allowed := r.Pattern == "POST /v1/queries" && c.Queries || r.Pattern == "POST /v1/timeline" && c.Timeline
+		allowed := (r.Pattern == "POST /v1/queries" || r.Pattern == memberSumPattern || r.Pattern == propertyPattern) && c.Queries || r.Pattern == "POST /v1/timeline" && c.Timeline ||
+			(r.Pattern == "POST /v1/tasks/evolution" || r.Pattern == "GET /v1/runs/{id}" || r.Pattern == "POST /v1/runs/{id}/cancel") && c.Evolution
+		if strings.HasPrefix(r.Pattern, "GET /v1/projects/") || strings.HasPrefix(r.Pattern, "POST /v1/projects/") ||
+			strings.HasPrefix(r.Pattern, "PATCH /v1/projects/") {
+			allowed = c.Directory && c.Scope == r.PathValue("project")
+		}
+		if r.Pattern == publishedMembersPattern || r.Pattern == snapshotPattern || r.Pattern == boundObservationsPattern || r.Pattern == elapsedPattern || r.Pattern == currentElapsedPattern || r.Pattern == elapsedPublicationsPattern || r.Pattern == boundCountPattern || r.Pattern == currentCountPattern || r.Pattern == trendPattern || r.Pattern == currentCountDetailsPattern || r.Pattern == currentObservationsPattern || r.Pattern == readTemplatePattern {
+			allowed = c.Queries && c.Scope == r.PathValue("project")
+		}
+		if r.Pattern == elapsedPreviewPattern {
+			allowed = c.Queries && c.Directory && c.Scope == r.PathValue("project")
+		}
 		if !allowed {
 			fail(w, r, "forbidden", http.StatusForbidden)
 			return
 		}
 		r.SetPathValue("scope", c.Scope)
+		r.SetPathValue("client", c.Name)
 		next(w, r)
 	}
 }

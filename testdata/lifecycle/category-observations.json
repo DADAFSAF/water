@@ -1,0 +1,94 @@
+{
+  "mode": "observations",
+  "subject": {
+    "Namespace": "demo",
+    "TypeCode": "product",
+    "Key": [
+      {
+        "Name": "sku",
+        "Value": "SKU-17"
+      }
+    ]
+  },
+  "as_of": "2026-01-01T10:30:00Z",
+  "facts": [
+    {
+      "source": "catalog",
+      "id": "link-B",
+      "revision": 2,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "member_of",
+      "occurred_at": "2026-01-01T10:10:00Z",
+      "available_at": "2026-01-01T10:50:00Z",
+      "evidence_ref": "catalog/B/v2",
+      "retracted": true
+    },
+    {
+      "source": "catalog",
+      "id": "link-B",
+      "revision": 1,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "member_of",
+      "occurred_at": "2026-01-01T10:10:00Z",
+      "available_at": "2026-01-01T10:11:00Z",
+      "evidence_ref": "catalog/B/v1",
+      "target": {
+        "Namespace": "demo",
+        "TypeCode": "category",
+        "Key": [
+          {
+            "Name": "category_id",
+            "Value": "B"
+          }
+        ]
+      }
+    },
+    {
+      "source": "catalog",
+      "id": "link-A",
+      "revision": 1,
+      "subject": {
+        "Namespace": "demo",
+        "TypeCode": "product",
+        "Key": [
+          {
+            "Name": "sku",
+            "Value": "SKU-17"
+          }
+        ]
+      },
+      "name": "member_of",
+      "occurred_at": "2026-01-01T10:00:00Z",
+      "available_at": "2026-01-01T10:01:00Z",
+      "evidence_ref": "catalog/A/v1",
+      "target": {
+        "Namespace": "demo",
+        "TypeCode": "category",
+        "Key": [
+          {
+            "Name": "category_id",
+            "Value": "A"
+          }
+        ]
+      }
+    }
+  ]
+}

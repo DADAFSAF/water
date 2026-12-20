@@ -2,7 +2,16 @@
 
 [接入指南](README.md) · [机器可读契约](openapi.json)
 
-除标注可选、条件字段外，请求字段均应提供。对象标识和记录编号按字符串传递，保留前导零。时间字段使用 RFC 3339，例如 `2026-01-01T10:00:00Z`。
+除标注可选、条件字段外，请求字段均应提供。对象标识和记录编号按字符串传递，保留前导零。以 `_us` 结尾的时间字段使用 Unix 整数微秒。其余时间字段使用 RFC 3339，例如 `2026-01-01T10:00:00Z`。
+
+## PG 统计的归属口径
+
+- 原归属查询省略两个归属参数，读取事实上的模块和接口。
+- `structure_at_us` 是所有事实共用的结构时点。填 0 表示 Unix 纪元。
+- `assignment_at_event=true` 表示逐条使用 `occurred_at_us`，与固定时点互斥。两种重分组都要求显式填写 `as_of_us`，限制可见事实与关系修订。
+- 汇总在 `assignment` 中回显选用的归属参数和目标筛选前的未归属数 `missing`、冲突数 `conflicts`。分页在顶层回显归属参数。两种结果的可知截止均在顶层。
+- [业务日趋势](README.md#assignment-trend)在 `previous.assignment` 和 `current.assignment` 分别返回两期的归属参数、未归属和冲突数量。两期共用顶层可知截止。
+- 明细 `rows[].assignment` 保留原编号和匹配状态。唯一命中时附目标编号、`evidence_ref`、`revision` 和关系的 `available_at_us`。行上的 `available_at_us` 描述事实本身。见[关系视图与取数限制](README.md#fixed-assignment)。
 
 ## ObjectRef、KeyPart 和 Value
 
@@ -46,6 +55,40 @@
 | retracted | boolean，可选 | 默认 false。撤回时设为 true，省略 value 和 target，其余字段仍需提供 |
 
 先排除截止时刻之后才可知的版本，再按目标对象、source、id 选最高 revision。同一版本重复提交相同内容只计一次，内容冲突返回 422。若最高版本已撤回或发生在截止时刻之后，该记录不输出，也不回退到旧版。结果依次按发生时间、来源、编号排序。不同 id 的同名属性可以并存，返回的是记录历史。空数组仅说明本批输入没有匹配记录。
+
+<a id="published-member-fields"></a>
+## PublishedMemberQuery → PublishedMemberSum
+
+[发布声明与请求示例](README.md#published-member-sum)。路径确定项目、发布与数据集。请求体必填 `group_id`、`membership_at_us`、`sample_at_us`、`as_of_us`。多条候选需补充 `relationship_path`，声明与重试见[按发布选择路径](README.md#property-history)。含义与下表相同。字段 `origin` 为 published，其余成员、覆盖和证据沿用 MemberSumResponse 的结构。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| HTTPSourceBinding.member_sum | 可选对象 | 发布时以 measure 和 unit 声明单一可加度量。省略时该绑定不支持求和 |
+| project_id、publication_id、dataset | string | 实际读取的项目、发布 ID 与数据集 |
+| binding_id、binding_digest | string | 绑定编号与包含度量、单位的绑定摘要 |
+| service、contract | string | 只读服务引用及契约版本 |
+| snapshot_id | string | 本次上游提供的样本编号，与 Water 发布 ID 独立 |
+
+## MemberSumRequest → MemberSumResponse
+
+[调用样例和验收步骤](README.md#member-sum)。响应回显请求范围，关系与样本数组仅返回所选依据。各时间均须在 JavaScript 安全整数范围内。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| snapshot_id、group_id | string | 调用方样本编号、目标组编号 |
+| measure、unit | string | 可加度量名称和目标单位 |
+| membership_at_us、sample_at_us、as_of_us | integer | 选择成员的有效时点、整批取值的时点、允许看到的最后时刻 |
+| relations_complete | boolean | 调用方是否确认关系集合完整，与取值覆盖分开声明 |
+| links、samples | MemberLink[]、MemberSample[] | 关系修订与已解析取值，均可为空数组 |
+| member_id、available_at_us、evidence_ref | string、integer、string | 两类记录共有的成员标识、可知时点、来源依据 |
+| MemberLink.record_id、revision | string、integer | 成员内稳定的关系记录编号，修订在 1 到 2147483647 之间 |
+| MemberLink.from_us、until_us | integer | 左闭右开，失效时点可省略 |
+| MemberLink.group_id、retracted | string、boolean | 正常关系须给出组编号。撤回传 true 并省略组编号和失效时点。默认未撤回 |
+| MemberSample.value、unit | string | 十进制取值文本和实际单位，单位须与目标一致才能参与计算 |
+| origin | string | 响应固定为 caller |
+| expected、valid | integer 或 null、integer | 关系覆盖未知时应有人数为 null。有效取值数始终给出 |
+| gaps | object | missing_sample、wrong_unit、invalid_format 等原因对应的缺口数量 |
+| total | string 或 null | 精确合计。无有效成员或覆盖不足时为 null |
 
 ## TimelineRequest → History
 
@@ -93,3 +136,6 @@
 | Coverage | 对象 | 返回键名为 Start、End、available_at。未提供或尚不可知时均为零时间 |
 
 零时间 `0001-01-01T00:00:00Z` 表示缺少边界或确认信息。不要据此计算持续时间，也不要用查询时刻补齐结束时间。
+
+
+属性历史字段与时间约束见[属性历史与来源冲突](README.md#property-history)。

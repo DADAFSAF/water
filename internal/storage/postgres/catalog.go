@@ -14,33 +14,77 @@ import (
 )
 
 // Store requires a live metadata database connection.
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB                *sql.DB
+	ValidateSources   func(catalog.BoundDraft) error
+	ValidateTemplates func(catalog.BoundDraft) error
+}
 
 var _ catalog.Store = Store{}
 
 // Save stores the validated lifecycle source. Revision zero creates a draft.
 func (s Store) Save(ctx context.Context, actor, code string, src []byte, rev int64) (string, error) {
-	d, e := semantic.Parse(src)
-	if e != nil {
-		return "", e
+	return s.saveDraft(ctx, actor, code, draft{YAML: string(src)}, rev, false)
+}
+
+// SaveBound stores the declaration and its project-scoped HTTP binding draft together.
+func (s Store) SaveBound(ctx context.Context, actor, code string, src []byte, rev int64, bindings catalog.BoundDraft) (string, error) {
+	if err := bindings.Validate(); err != nil {
+		return "", err
+	}
+	return s.saveDraft(ctx, actor, code, draft{YAML: string(src), Bindings: &bindings}, rev, false)
+}
+
+// SaveProjectDraft manages only drafts originally bound to the supplied project.
+func (s Store) SaveProjectDraft(ctx context.Context, actor, code string, src []byte, rev int64, bindings catalog.BoundDraft) (string, error) {
+	if err := bindings.Validate(); err != nil {
+		return "", err
+	}
+	return s.saveDraft(ctx, actor, code, draft{YAML: string(src), Bindings: &bindings}, rev, true)
+}
+
+func (s Store) saveDraft(ctx context.Context, actor, code string, value draft, rev int64, projectOnly bool) (string, error) {
+	d, err := semantic.Parse([]byte(value.YAML))
+	if projectOnly && (err != nil || d.Namespace != value.Bindings.Scope) {
+		return "", catalog.ErrInvalidProjectDraft
+	}
+	if err != nil {
+		return "", err
 	}
 	if actor == "" || code == "" || rev < 0 {
 		return "", errors.New("invalid draft metadata")
 	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
 	var id string
 	if rev == 0 {
-		e = s.DB.QueryRowContext(ctx, "INSERT INTO definitions(namespace,code,kind,owner_ref,draft) VALUES($1,$2,'lifecycle',$3,jsonb_build_object('yaml',$4::text)) ON CONFLICT DO NOTHING RETURNING id", d.Namespace, code, actor, string(src)).Scan(&id)
+		err = s.DB.QueryRowContext(ctx, `INSERT INTO definitions(namespace,code,kind,owner_ref,draft)
+		  VALUES($1,$2,'lifecycle',$3,$4) ON CONFLICT DO NOTHING RETURNING id`, d.Namespace, code, actor, data).Scan(&id)
 	} else {
-		e = s.DB.QueryRowContext(ctx, "UPDATE definitions SET draft=jsonb_build_object('yaml',$1::text),draft_rev=draft_rev+1,updated_at=now() WHERE namespace=$2 AND code=$3 AND draft_rev=$4 RETURNING id", string(src), d.Namespace, code, rev).Scan(&id)
+		err = s.DB.QueryRowContext(ctx, `UPDATE definitions SET draft=draft || $1::jsonb,draft_rev=draft_rev+1,updated_at=now()
+		   WHERE namespace=$2 AND code=$3 AND draft_rev=$4 AND
+		   ($1::jsonb->'bindings' IS NULL OR (NOT $5::boolean AND draft->'bindings' IS NULL) OR draft->'bindings'->>'scope'=$1::jsonb->'bindings'->>'scope')
+		   RETURNING id`, data, d.Namespace, code, rev, projectOnly).Scan(&id)
 	}
-	if errors.Is(e, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", catalog.ErrConflict
 	}
-	return id, e
+	return id, err
 }
 
 // Switch changes the active version and records its audit event atomically.
-func (s Store) Switch(ctx context.Context, c catalog.Change) (pub string, err error) {
+func (s Store) Switch(ctx context.Context, c catalog.Change) (string, error) {
+	return s.switchPublication(ctx, c, false)
+}
+
+// SwitchProjectDraft changes a publication only for a draft bound to its project.
+func (s Store) SwitchProjectDraft(ctx context.Context, c catalog.Change) (string, error) {
+	return s.switchPublication(ctx, c, true)
+}
+
+func (s Store) switchPublication(ctx context.Context, c catalog.Change, projectOnly bool) (pub string, err error) {
 	if c.Scope == "" || c.Actor == "" || c.RequestID == "" {
 		return "", errors.New("missing publication context")
 	}
@@ -53,7 +97,7 @@ func (s Store) Switch(ctx context.Context, c catalog.Change) (pub string, err er
 			err = errors.Join(err, rollbackErr)
 		}
 	}()
-	pub, err = switchVersion(ctx, tx, c)
+	pub, err = s.switchVersion(ctx, tx, c, projectOnly)
 	if err != nil {
 		return "", err
 	}
@@ -63,38 +107,62 @@ func (s Store) Switch(ctx context.Context, c catalog.Change) (pub string, err er
 	return pub, nil
 }
 
-func switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change) (string, error) {
-	raw, err := lockDraft(ctx, tx, c)
+func (s Store) switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bool) (string, error) {
+	raw, err := lockDraft(ctx, tx, c, projectOnly)
 	if err != nil {
 		return "", err
+	}
+	if c.RollbackTo == "" && raw.Bindings != nil {
+		if s.ValidateSources != nil {
+			if err := s.ValidateSources(*raw.Bindings); err != nil {
+				return "", err
+			}
+		}
+		if err := s.validateTemplatePublication(*raw.Bindings); err != nil {
+			return "", err
+		}
 	}
 	version, err := resolveVersion(ctx, tx, c, raw)
 	if err != nil {
 		return "", err
 	}
+	if c.RollbackTo == "" && raw.Bindings != nil {
+		if err := publishBindings(ctx, tx, version, *raw.Bindings); err != nil {
+			return "", err
+		}
+	}
 	return activate(ctx, tx, c, version)
 }
 
-func lockDraft(ctx context.Context, tx *sql.Tx, c catalog.Change) (string, error) {
+func lockDraft(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bool) (draft, error) {
 	var rev int64
-	var raw string
-	e := tx.QueryRowContext(ctx, "SELECT draft_rev,draft->>'yaml' FROM definitions WHERE id=$1 FOR UPDATE", c.Definition).Scan(&rev, &raw)
-	if e != nil {
-		return "", e
+	var raw []byte
+	var value draft
+	err := tx.QueryRowContext(ctx, "SELECT draft_rev,draft FROM definitions WHERE id=$1 AND (NOT $2::boolean OR draft->'bindings'->>'scope'=$3) FOR UPDATE", c.Definition, projectOnly, c.Scope).Scan(&rev, &raw)
+	if err != nil {
+		if projectOnly && errors.Is(err, sql.ErrNoRows) {
+			err = catalog.ErrProjectDraftNotFound
+		}
+		return value, err
 	}
 	var current string
-	e = tx.QueryRowContext(ctx, "SELECT id FROM publications WHERE definition_id=$1 AND scope_ref=$2 AND effective_to IS NULL", c.Definition, c.Scope).Scan(&current)
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return "", e
+	err = tx.QueryRowContext(ctx, "SELECT id FROM publications WHERE definition_id=$1 AND scope_ref=$2 AND effective_to IS NULL", c.Definition, c.Scope).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return value, err
 	}
 	if current != c.ExpectedPublication || rev != c.Revision {
-		return "", catalog.ErrConflict
+		return value, catalog.ErrConflict
 	}
-
-	return raw, nil
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return value, err
+	}
+	if c.RollbackTo == "" && value.Bindings != nil && (value.Bindings.Scope != c.Scope || value.Bindings.Validate() != nil) {
+		return value, catalog.ErrInvalidBinding
+	}
+	return value, nil
 }
 
-func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw string) (string, error) {
+func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw draft) (string, error) {
 	var version string
 	if c.RollbackTo != "" {
 		err := tx.QueryRowContext(ctx, "SELECT version_id FROM publications WHERE definition_id=$1 AND scope_ref=$2 AND version_id=$3 AND effective_to IS NOT NULL LIMIT 1", c.Definition, c.Scope, c.RollbackTo).Scan(&version)
@@ -102,11 +170,18 @@ func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw strin
 		return version, err
 	}
 	rev := c.Revision
-	d, err := semantic.Parse([]byte(raw))
+	d, err := semantic.Parse([]byte(raw.YAML))
 	if err != nil {
 		return "", err
 	}
-	body, err := json.Marshal(d)
+	snapshot := struct {
+		semantic.Definition
+		Elapsed *catalog.ElapsedSpec `json:"elapsed,omitempty"`
+	}{Definition: d}
+	if raw.Bindings != nil {
+		snapshot.Elapsed = raw.Bindings.Elapsed
+	}
+	body, err := json.Marshal(snapshot)
 	if err != nil {
 		return "", err
 	}
@@ -144,7 +219,7 @@ func activate(ctx context.Context, tx *sql.Tx, c catalog.Change, version string)
 	if e != nil {
 		return "", e
 	}
-	_, e = tx.ExecContext(ctx, "INSERT INTO audit_events(actor_ref,action,target_kind,target_ref,request_id,outcome,detail) VALUES($1,$2,'publication',$3,$4,'ok',jsonb_build_object('version',$5::text))", c.Actor, action, pub, c.RequestID, version)
+	_, e = tx.ExecContext(ctx, "INSERT INTO audit_events(actor_ref,action,target_kind,target_ref,request_id,outcome,detail) VALUES($1,$2,'publication',$3,$4,'ok',jsonb_build_object('version',$5::text,'sql_templates',COALESCE((SELECT jsonb_agg(jsonb_build_object('dataset',dataset_code,'digest',digest) ORDER BY dataset_code) FROM bindings WHERE version_id=($5::text)::uuid AND scope_ref=$6 AND mapping ? 'query_template'),'[]'::jsonb)))", c.Actor, action, pub, c.RequestID, version, c.Scope)
 	if e != nil {
 		return "", e
 	}
@@ -162,4 +237,17 @@ func (s Store) Read(ctx context.Context, scope, pub string) (semantic.Definition
 	}
 	e = json.Unmarshal(body, &d)
 	return d, e
+}
+
+func (s Store) validateTemplatePublication(d catalog.BoundDraft) error {
+	for _, b := range d.Datasets {
+		if b.Query == nil {
+			continue
+		}
+		if s.ValidateTemplates == nil {
+			return catalog.ErrInvalidBinding
+		}
+		return s.ValidateTemplates(d)
+	}
+	return nil
 }

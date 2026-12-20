@@ -1,0 +1,35 @@
+{
+  "provenance": {
+    "data_version": "sha256:e9d5d2ddef086229599bdb74f85268422ec60d55c34e4f5b14f06b058fdd1ee0",
+    "rule_version": "sha256:424e681cedfd75e40a277b803ee2672862122ae81c6a9bcc21a524679aecf52c",
+    "algorithm_version": "water/evolution/v1;yi@v1.2.0#h1:Dp9d725JV+vw7D6hDVkEXFz81XVZ46XdlVJ9nXKftJE=",
+    "input_digest": "sha256:3c9c28143d3bd410cdd40a5eb100914cbc94123ea1af978ad2c28d773dcc5f77",
+    "result_digest": "sha256:9284550a0e49901bbbf3491a093748bb569acde237905cbbf1abd441c51483bd"
+  },
+  "object_id": "{\"Namespace\":\"demo\",\"TypeCode\":\"item\",\"Key\":[{\"Name\":\"item_id\",\"Value\":\"x\"}]}",
+  "axis": "phase",
+  "initial_state": "A",
+  "final_state": "A",
+  "applied": [
+    {
+      "id": "enter",
+      "revision": 1,
+      "available_at_us": 10,
+      "occurred_at_us": 0,
+      "from": "A",
+      "to": "B"
+    },
+    {
+      "id": "return",
+      "revision": 1,
+      "available_at_us": 40,
+      "occurred_at_us": 20,
+      "from": "B",
+      "to": "A"
+    }
+  ],
+  "excluded": [],
+  "window_start_us": 0,
+  "window_end_us": 30,
+  "as_of_us": 40
+}

@@ -1,0 +1,12 @@
+{
+  "definition": "namespace: demo\nsubject: item\nidentity: [item_id]\naxis: phase\nstart: A\ntarget: B",
+  "values": ["x"],
+  "initial_state": "A",
+  "window_start_us": 0,
+  "window_end_us": 30,
+  "as_of_us": 40,
+  "changes": [
+    {"id":"return","revision":1,"occurred_at_us":20,"available_at_us":40,"from":"B","to":"A"},
+    {"id":"enter","revision":1,"occurred_at_us":0,"available_at_us":10,"from":"A","to":"B"}
+  ]
+}

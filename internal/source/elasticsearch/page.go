@@ -1,0 +1,199 @@
+package elasticsearch
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/DADAFSAF/water/internal/source"
+)
+
+type searchResponse struct {
+	TimedOut *bool `json:"timed_out"`
+	Shards   struct {
+		Failed *int `json:"failed"`
+	} `json:"_shards"`
+	Hits struct {
+		Rows []hit `json:"hits"`
+	} `json:"hits"`
+}
+
+type hit struct {
+	Fields map[string][]json.RawMessage `json:"fields"`
+	Sort   []json.RawMessage            `json:"sort"`
+}
+
+type sortKey struct {
+	Time int64
+	ID   string
+}
+
+type cursor struct {
+	Scope string
+	Key   sortKey
+}
+
+func (r Reader) scope(q source.Query) string {
+	q.Cursor = ""
+	// Each public page refreshes visibility while retaining its event/sort position.
+	if q.RefreshVisibility {
+		q.AsOfUS = 0
+	}
+	// Preserve cursors issued before custom project values were supported.
+	value := r.projectValue
+	if value == r.project {
+		value = ""
+	}
+	data, _ := json.Marshal(struct {
+		Endpoint, Project string
+		Value             string `json:",omitempty"`
+		Fields            fields
+		Query             source.Query
+	}{r.endpoint, r.project, value, r.fields, q})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func (r Reader) cursor(q source.Query) ([]any, error) {
+	if q.Cursor == "" {
+		return nil, nil
+	}
+	data, err := base64.RawURLEncoding.DecodeString(q.Cursor)
+	var c cursor
+	if err != nil || json.Unmarshal(data, &c) != nil || c.Scope != r.scope(q) || c.Key.ID == "" || c.Key.Time < q.StartUS || c.Key.Time >= q.EndUS {
+		return nil, source.ErrInvalidCursor
+	}
+	return []any{c.Key.Time, c.Key.ID}, nil
+}
+
+func (r Reader) page(resp searchResponse, q source.Query, after []any) (source.Page, error) {
+	if *resp.TimedOut {
+		return source.Page{}, context.DeadlineExceeded
+	}
+	if *resp.Shards.Failed != 0 || len(resp.Hits.Rows) > q.Limit+1 {
+		return source.Page{}, errors.New("incomplete Elasticsearch search")
+	}
+	partial := false
+	page := source.Page{ObjectID: q.ObjectID, Existence: "unknown", Items: []source.Record{}, Coverage: source.Coverage{Complete: &partial, Reason: "index_window_coverage_unverified"}}
+	var previous sortKey
+	if len(after) != 0 {
+		previous = sortKey{after[0].(int64), after[1].(string)}
+	}
+	for i, h := range resp.Hits.Rows {
+		record, key, err := r.record(h)
+		if err != nil {
+			return source.Page{}, err
+		}
+		if previous.ID != "" && (key.Time < previous.Time || (key.Time == previous.Time && key.ID <= previous.ID)) {
+			return source.Page{}, errors.New("unordered or repeated Elasticsearch sort key")
+		}
+		if i == q.Limit {
+			data, _ := json.Marshal(cursor{Scope: r.scope(q), Key: previous})
+			page.Next = base64.RawURLEncoding.EncodeToString(data)
+			break
+		}
+		page.Items = append(page.Items, record)
+		previous = key
+	}
+	if len(page.Items) > 0 {
+		page.Existence = "present"
+	}
+	if err := page.Validate(q, false); err != nil {
+		return source.Page{}, err
+	}
+	return page, nil
+}
+
+func (r Reader) record(h hit) (source.Record, sortKey, error) {
+	f := r.fields
+	var row source.Record
+	var key sortKey
+	if err := r.checkProject(h); err != nil {
+		return row, key, err
+	}
+	var occurred, available int64
+
+	for _, m := range []struct {
+		role, column, kind string
+		dst                any
+	}{
+		{"object_id", f.Object, "string", &row.ObjectID}, {"record_id", f.Record, "string", &row.ID},
+		{"revision", f.Revision, "integer", &row.Revision}, {"occurred_at_us", f.Occurred, "integer", &occurred},
+		{"available_at_us", f.Available, "integer", &available},
+	} {
+		if !field(h, m.column, m.dst) {
+			return row, key, fieldError(h, m.role, m.column, m.kind)
+		}
+	}
+	if len(h.Sort) != 2 || json.Unmarshal(h.Sort[0], &key.Time) != nil || json.Unmarshal(h.Sort[1], &key.ID) != nil ||
+		key.Time != occurred || key.ID != row.ID || len(key.ID) > 512 {
+		return row, key, errors.New("invalid Elasticsearch sort key")
+	}
+	if f.Message != "" && len(h.Fields[f.Message]) > 0 && !field(h, f.Message, &row.Message) {
+		return row, key, fieldError(h, "message", f.Message, "string")
+	}
+	if err := r.directoryFields(h, &row); err != nil {
+		return row, key, err
+	}
+	row.Occurred, row.Available = &occurred, &available
+	return row, key, nil
+}
+
+func (r Reader) checkProject(h hit) error {
+	if r.dedicated {
+		return nil
+	}
+	var project string
+	if !field(h, r.fields.Project, &project) {
+		return fieldError(h, "project_id", r.fields.Project, "string")
+	}
+	if project != r.projectValue {
+		return errors.New("invalid Elasticsearch project")
+	}
+	return nil
+}
+
+func fieldError(h hit, role, column, kind string) error {
+	values := h.Fields[column]
+	actual := "incompatible"
+	switch {
+	case len(values) == 0:
+		actual = "missing"
+	case len(values) > 1:
+		actual = "multiple"
+	case string(values[0]) == "null":
+		actual = "null"
+	}
+	return &source.FieldDrift{Field: role, Column: column, Expected: kind, Actual: actual}
+}
+
+func field(h hit, name string, target any) bool {
+	values := h.Fields[name]
+	return len(values) == 1 && string(values[0]) != "null" && json.Unmarshal(values[0], target) == nil
+}
+
+func (r Reader) directoryFields(h hit, row *source.Record) error {
+	for _, mapping := range []struct {
+		role, name string
+		target     *string
+	}{{"module_id", r.fields.Module, &row.ModuleID}, {"endpoint_id", r.fields.Endpoint, &row.EndpointID}} {
+		if mapping.name == "" || len(h.Fields[mapping.name]) == 0 {
+			continue
+		}
+		if !field(h, mapping.name, mapping.target) {
+			var id int64
+			if !field(h, mapping.name, &id) || id <= 0 {
+				return fieldError(h, mapping.role, mapping.name, "string or positive integer")
+			}
+			*mapping.target = strconv.FormatInt(id, 10)
+		}
+	}
+	name := r.fields.EndpointName
+	if name != "" && len(h.Fields[name]) > 0 && !field(h, name, &row.EndpointName) {
+		return fieldError(h, "endpoint_name", name, "string")
+	}
+	return nil
+}

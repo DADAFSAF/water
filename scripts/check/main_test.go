@@ -4,6 +4,7 @@ import (
 	"go/parser"
 	"go/token"
 	"testing"
+	"testing/fstest"
 )
 
 func TestCoreBoundary(t *testing.T) {
@@ -25,5 +26,20 @@ func TestReadability(t *testing.T) {
 	r.check("bad.go", f)
 	if r.failures != 3 {
 		t.Fatalf("want doc, parameter and depth errors, got %d", r.failures)
+	}
+}
+
+func TestRepositoryScan(t *testing.T) {
+	r := report{files: token.NewFileSet()}
+	files := fstest.MapFS{"testdata/bad.go": {Data: []byte("invalid")}}
+	if _, err := r.scan(files); err == nil {
+		t.Fatal("empty scan passed")
+	}
+	files["internal/core/hierarchy/check.go"] = &fstest.MapFile{Data: []byte("package hierarchy\nimport \"" + core + "observation\"")}
+	if n, err := r.scan(files); err != nil || n != 1 || r.failures != 0 {
+		t.Fatal(n, err, r.failures)
+	}
+	if !allowed("analysis", core+"hierarchy") || allowed("hierarchy", core+"metric") || allowed("metric", core+"hierarchy") {
+		t.Fatal("hierarchy must be K2")
 	}
 }

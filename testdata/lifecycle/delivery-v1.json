@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "name": "delivery-v1-known",
+      "query": {"object_id": "x", "start_us": 0, "end_us": 10, "as_of_us": 10},
+      "elapsed_unit": "us",
+      "elapsed_us": 7,
+      "start": {"dataset": "begin", "record": {"record_id": "s", "revision": 1, "occurred_at_us": 1, "available_at_us": 2}},
+      "end": {"dataset": "finish", "record": {"record_id": "r", "revision": 1, "occurred_at_us": 8, "available_at_us": 9}}
+    },
+    {
+      "name": "delivery-v1-conflict",
+      "query": {"object_id": "x", "start_us": 0, "end_us": 10, "as_of_us": 10},
+      "elapsed_unit": "us",
+      "elapsed_us": null,
+      "reason": "incomplete_evidence",
+      "start": {"dataset": "begin", "record": {"record_id": "s", "revision": 1, "occurred_at_us": 1, "available_at_us": 2}},
+      "end": {"dataset": "finish", "reason": "conflicting_revision"}
+    }
+  ]
+}

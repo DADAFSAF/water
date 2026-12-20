@@ -1,11 +1,56 @@
 package transport
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/DADAFSAF/water/internal/core/model"
+	"github.com/DADAFSAF/water/internal/core/observation"
 )
+
+type observationQuery struct {
+	Mode    string             `json:"mode"`
+	Subject model.ObjectRef    `json:"subject"`
+	At      string             `json:"as_of"`
+	Facts   []observation.Fact `json:"facts"`
+}
+
+func (q observationQuery) query(t *testing.T, cut string, status int) []observation.Fact {
+	t.Helper()
+	q.At = "2026-01-01T" + cut + "Z"
+	body, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return queryObservations(t, body, status)
+}
+
+func queryObservations(t *testing.T, raw []byte, status int) []observation.Fact {
+	t.Helper()
+	token := strings.Repeat("x", 32)
+	r := httptest.NewRequest("POST", "/v1/queries", bytes.NewReader(raw))
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	Handler(missing{t}, nil, "fixed", token).ServeHTTP(w, r)
+	if w.Code != status {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if status != 200 {
+		if strings.Contains(w.Body.String(), `"facts"`) {
+			t.Fatal("partial facts on failure")
+		}
+		return nil
+	}
+	var got struct{ Facts []observation.Fact }
+	if json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	return got.Facts
+}
 
 func TestObservations(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/lifecycle/facts-request.json")
