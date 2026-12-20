@@ -30,6 +30,12 @@ func cleanupSQL(t *testing.T, db *sql.DB, stmt string) {
 }
 
 func TestPublication(t *testing.T) {
+	withCatalog(t, verifyPublication)
+}
+
+// Each scenario gets a migrated schema and the same restricted runtime grants.
+func withCatalog(t *testing.T, verify func(*testing.T, *sql.DB, postgres.Store)) {
+	t.Helper()
 	ctx := t.Context()
 	must := func(e error) {
 		t.Helper()
@@ -66,7 +72,9 @@ func TestPublication(t *testing.T) {
 		"; GRANT SELECT, INSERT ON definitions,definition_versions,bindings,publications TO " + role +
 		"; GRANT UPDATE(draft,draft_rev,updated_at) ON definitions TO " + role +
 		"; GRANT UPDATE(effective_to) ON publications TO " + role +
-		"; GRANT INSERT ON audit_events TO " + role)
+		"; GRANT INSERT ON audit_events TO " + role +
+		"; GRANT SELECT, INSERT ON modules,endpoints TO " + role +
+		"; GRANT UPDATE(name,updated_at) ON modules,endpoints TO " + role)
 	must(e)
 	runtime, e := sql.Open("pgx", dsn+" search_path="+schema+" role="+role)
 	must(e)
@@ -81,7 +89,7 @@ func TestPublication(t *testing.T) {
 			t.Fatal("unexpected grant", stmt)
 		}
 	}
-	verifyPublication(t, pool, postgres.Store{DB: runtime})
+	verify(t, pool, postgres.Store{DB: runtime})
 }
 
 func verifyPublication(t *testing.T, pool *sql.DB, s postgres.Store) {

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="852" viewBox="0 0 1100 852" role="img" aria-labelledby="title desc">
+<title id="title">L4 从观测到多维结果</title>
+<desc id="desc">固定时间和版本，筛选可见修订，识别对象，按需还原变化，解析归属并计算。三个生命周期分别留痕。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#123453"/></marker></defs>
+<rect width="1100" height="852" fill="#fff"/>
+<g font-family="Microsoft YaHei, PingFang SC, sans-serif" text-anchor="middle">
+<rect x="20" y="14" width="1060" height="88" rx="12" stroke="#123453" stroke-width="3" fill="#102c48"/>
+<text x="550" y="50" font-size="28" fill="white" font-weight="700">L4　语义查询与计算引擎</text>
+<text x="550" y="83" font-size="21" fill="white" font-weight="500">L6 项目范围　·　L3 已发布定义和绑定　·　L1 可追溯的来源快照</text>
+<path d="M550 103L550 131" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="20" y="135" width="1060" height="72" rx="12" stroke="#123453" stroke-width="3" fill="#dceafa"/>
+<text x="550" y="166" font-size="23" fill="#123453" font-weight="700">冻结查询条件</text>
+<text x="550" y="194" font-size="21" fill="#112d45" font-weight="500">事实粒度　｜　窗口与归属时点　｜　可知截止　｜　语义版本　｜　来源边界</text>
+<rect x="20" y="253" width="328" height="130" rx="12" stroke="#00554a" stroke-width="3" fill="#e0f3f0"/>
+<text x="184" y="290" font-size="24" fill="#073e39" font-weight="700">观测与修订</text>
+<text x="184" y="326" font-size="21" fill="#073e39" font-weight="500">按可知截止选版</text>
+<text x="184" y="362" font-size="21" fill="#073e39" font-weight="500">处理撤回、重复与冲突</text>
+<path d="M349 318L382 318" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="386" y="253" width="328" height="130" rx="12" stroke="#00554a" stroke-width="3" fill="#e0f3f0"/>
+<text x="550" y="290" font-size="24" fill="#073e39" font-weight="700">事物与结构</text>
+<text x="550" y="326" font-size="21" fill="#073e39" font-weight="500">确定身份与成员关系</text>
+<text x="550" y="362" font-size="21" fill="#073e39" font-weight="500">区分归属、承接与调用</text>
+<path d="M715 318L748 318" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="752" y="253" width="328" height="130" rx="12" stroke="#00554a" stroke-width="3" fill="#e0f3f0"/>
+<text x="916" y="290" font-size="24" fill="#073e39" font-weight="700">演化还原（按需）</text>
+<text x="916" y="326" font-size="21" fill="#073e39" font-weight="500">按对象和变化轴组织</text>
+<text x="916" y="362" font-size="21" fill="#073e39" font-weight="500">由 Yi 计算窗口与接续</text>
+<path d="M184 208L184 249" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<path d="M550 384L550 448" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<path d="M916 384L916 448" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<text x="370" y="421" font-size="20" fill="#112d45" font-weight="500">直接按历史归属计算</text>
+<text x="805" y="421" font-size="20" fill="#112d45" font-weight="500">按轨迹计算</text>
+<rect x="20" y="452" width="1060" height="110" rx="12" stroke="#814006" stroke-width="3" fill="#fff0d6"/>
+<text x="550" y="484" font-size="24" fill="#693308" font-weight="700">多维计算</text>
+<text x="550" y="519" font-size="22" fill="#112d45" font-weight="500">按声明的层级匹配成员，按目标粒度读取 PG 统计结果</text>
+<text x="550" y="548" font-size="20" fill="#112d45" font-weight="500">例如　项目 → 模块 → 接口　　可按版本和时间切分</text>
+<path d="M550 563L550 593" stroke="#123453" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="20" y="597" width="1060" height="82" rx="12" stroke="#123453" stroke-width="3" fill="#163956"/>
+<text x="550" y="630" font-size="23" fill="white" font-weight="700">计算约束贯穿全程，交付前复核</text>
+<text x="550" y="661" font-size="21" fill="white" font-weight="500">基数、单位、可加性、覆盖与缺口　→　L5 组合分析或 L6 返回结果</text>
+<text x="550" y="721" font-size="23" fill="#123453" font-weight="700">每次运行分别记录三个生命周期的依据</text>
+<rect x="20" y="746" width="328" height="78" rx="12" stroke="#123453" stroke-width="3" fill="#eef2fa"/>
+<text x="184" y="793" font-size="21" fill="#112d45" font-weight="500">事物｜身份与归属历史</text>
+<rect x="386" y="746" width="328" height="78" rx="12" stroke="#123453" stroke-width="3" fill="#eef2fa"/>
+<text x="550" y="793" font-size="21" fill="#112d45" font-weight="500">观测｜来源与修订号</text>
+<rect x="752" y="746" width="328" height="78" rx="12" stroke="#123453" stroke-width="3" fill="#eef2fa"/>
+<text x="916" y="793" font-size="21" fill="#112d45" font-weight="500">语义｜定义与依赖版本</text>
+</g></svg>

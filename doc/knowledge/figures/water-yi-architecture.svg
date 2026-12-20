@@ -1,0 +1,71 @@
+<svg xml:space="preserve" xmlns="http://www.w3.org/2000/svg" width="1200" height="1150" viewBox="0 0 1200 1150" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<title>Water 目标架构与 Yi 调用边界</title>
+<defs>
+<marker id="arrow" markerWidth="6" markerHeight="6" refX="7" refY="4" orient="auto-start-reverse">
+<path d="M0 0L8 4L0 8Z" fill="#193953"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="1200" height="1150" rx="0" fill="#f4f7fb" stroke="#f4f7fb" stroke-width="2.5"/>
+<rect x="0" y="0" width="1200" height="90" rx="0" fill="#102b46" stroke="#102b46" stroke-width="2.5"/>
+<text x="40" y="56" font-size="34" font-weight="700" fill="#ffffff" text-anchor="start">Water  ·  业务语义与多维观测</text>
+<text x="1155" y="54" font-size="20" font-weight="400" fill="#ffffff" text-anchor="end">目标架构   /   设计讨论稿</text>
+<rect x="40" y="113" width="1120" height="62" rx="12" fill="#ffffff" stroke="#193953" stroke-width="2.5"/>
+<text x="600" y="153" font-size="23" font-weight="700" fill="#102b46" text-anchor="middle">统一工作台   ｜   CLI   ｜   Agent 经 MCP   ｜   外部服务 / Harness</text>
+<path d="M600 178L600 212" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<rect x="40" y="216" width="1120" height="59" rx="12" fill="#174b84" stroke="#174b84" stroke-width="2.5"/>
+<text x="600" y="254" font-size="23" font-weight="700" fill="#ffffff" text-anchor="middle">Water API     ·     项目与来源匹配     /     定义版本     /     查询与任务入口</text>
+<rect x="40" y="295" width="1120" height="208" rx="12" fill="#e0edfc" stroke="#174b84" stroke-width="2.5"/>
+<text x="66" y="332" font-size="23" font-weight="700" fill="#174b84" text-anchor="start">语义模型与下钻路径</text>
+<text x="1130" y="332" font-size="18" font-weight="400" fill="#174b84" text-anchor="end">业务方声明层级、归属有效期与聚合规则</text>
+<rect x="70" y="353" width="280" height="84" rx="12" fill="#ffffff" stroke="#174b84" stroke-width="2.5"/>
+<text x="210" y="386" font-size="23" font-weight="700" fill="#174b84" text-anchor="middle">项目</text>
+<text x="210" y="417" font-size="18" font-weight="400" fill="#193953" text-anchor="middle">汇总项目范围内的请求</text>
+<rect x="460" y="353" width="280" height="84" rx="12" fill="#ffffff" stroke="#174b84" stroke-width="2.5"/>
+<text x="600" y="386" font-size="23" font-weight="700" fill="#174b84" text-anchor="middle">模块</text>
+<text x="600" y="417" font-size="18" font-weight="400" fill="#193953" text-anchor="middle">按事件发生时的归属分组</text>
+<rect x="850" y="353" width="280" height="84" rx="12" fill="#ffffff" stroke="#174b84" stroke-width="2.5"/>
+<text x="990" y="386" font-size="23" font-weight="700" fill="#174b84" text-anchor="middle">接口</text>
+<text x="990" y="417" font-size="18" font-weight="400" fill="#193953" text-anchor="middle">查看请求明细和证据</text>
+<path d="M360 396L448 396" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="405" y="382" font-size="16" font-weight="400" fill="#193953" text-anchor="middle">下钻 →</text>
+<text x="405" y="422" font-size="16" font-weight="400" fill="#193953" text-anchor="middle">← 上卷</text>
+<path d="M750 396L838 396" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="795" y="382" font-size="16" font-weight="400" fill="#193953" text-anchor="middle">下钻 →</text>
+<text x="795" y="422" font-size="16" font-weight="400" fill="#193953" text-anchor="middle">← 上卷</text>
+<text x="600" y="477" font-size="20" font-weight="700" fill="#102b46" text-anchor="middle">一次接口请求为一条事实   ｜   可按时间、版本切分   ｜   度量请求数与失败率</text>
+<path d="M305 505L305 540" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" />
+<path d="M895 505L895 540" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" />
+<rect x="40" y="545" width="530" height="328" rx="12" fill="#ffffff" stroke="#174b84" stroke-width="2.5"/>
+<rect x="630" y="545" width="530" height="328" rx="12" fill="#ffffff" stroke="#006257" stroke-width="2.5"/>
+<rect x="40" y="545" width="530" height="57" rx="12" fill="#174b84" stroke="#174b84" stroke-width="2.5"/>
+<text x="305" y="582" font-size="23" font-weight="700" fill="#ffffff" text-anchor="middle">Water   /   历史查询</text>
+<rect x="630" y="545" width="530" height="57" rx="12" fill="#006257" stroke="#006257" stroke-width="2.5"/>
+<text x="895" y="582" font-size="23" font-weight="700" fill="#ffffff" text-anchor="middle">Water   /   演化任务</text>
+<text x="305" y="647" font-size="21" font-weight="700" fill="#102b46" text-anchor="middle">固定现场时点、可知截止与语义版本</text>
+<path d="M305 663L305 697" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" />
+<text x="305" y="730" font-size="21" font-weight="700" fill="#102b46" text-anchor="middle">读取历史归属，逐条展示观测</text>
+<path d="M305 746L305 780" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" />
+<text x="305" y="812" font-size="21" font-weight="700" fill="#102b46" text-anchor="middle">返回指标、覆盖范围和证据引用</text>
+<text x="305" y="850" font-size="18" font-weight="400" fill="#174b84" text-anchor="middle">跨对象关系与聚合由 Water 解析</text>
+<text x="895" y="638" font-size="21" font-weight="700" fill="#102b46" text-anchor="middle">按对象和状态轴准备已确认的变化</text>
+<path d="M824 652L824 698" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" />
+<path d="M966 698L966 652" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" />
+<text x="810" y="681" font-size="17" font-weight="400" fill="#006257" text-anchor="end">输入</text>
+<text x="980" y="681" font-size="17" font-weight="400" fill="#006257" text-anchor="start">过程与歧义</text>
+<rect x="667" y="705" width="456" height="85" rx="12" fill="#dff4ec" stroke="#006257" stroke-width="2.5"/>
+<text x="895" y="738" font-size="23" font-weight="700" fill="#006257" text-anchor="middle">Yi  ·  进程内 Go 库</text>
+<text x="895" y="769" font-size="18" font-weight="400" fill="#193953" text-anchor="middle">时间窗口、先后次序、同一对象的变化接续</text>
+<text x="895" y="839" font-size="20" font-weight="700" fill="#006257" text-anchor="middle">Water 核对覆盖，按需返回轨迹</text>
+<path d="M305 877L305 919" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M895 877L895 919" stroke="#193953" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<rect x="40" y="924" width="1120" height="52" rx="10" fill="#e0edfc" stroke="#193953" stroke-width="2.5"/>
+<text x="600" y="958" text-anchor="middle" font-weight="700" font-size="21" fill="#102b46">Water 数据访问层   ｜   平台库读写   ·   事实源只读</text>
+<g transform="translate(0 70)">
+<rect x="40" y="924" width="1120" height="118" rx="12" fill="#102b46" stroke="#102b46" stroke-width="2.5"/>
+<text x="310" y="970" font-size="23" font-weight="700" fill="#ffffff" text-anchor="middle">Water 元数据库  ·  PostgreSQL</text>
+<text x="310" y="1010" font-size="19" font-weight="400" fill="#ffffff" text-anchor="middle">语义版本、绑定、运行索引与结果引用</text>
+<text x="892" y="970" font-size="23" font-weight="700" fill="#ffffff" text-anchor="middle">外部事实来源  ·  只读</text>
+<text x="892" y="1010" font-size="19" font-weight="400" fill="#ffffff" text-anchor="middle">Infra / 实验平台 API、业务库、ES、数仓</text>
+<path d="M600 943V1024" stroke="#aec7de" stroke-width="2"/>
+</g>
+</svg>
