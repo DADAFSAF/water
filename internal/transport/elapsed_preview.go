@@ -17,8 +17,8 @@ func (d Directory) previewElapsed(w http.ResponseWriter, r *http.Request) {
 		Revision int64 `json:"revision"`
 	}
 	project, code := r.PathValue("project"), r.PathValue("code")
-	if !draftCode.MatchString(code) || !decode(w, r, &input) || !input.valid() ||
-		input.Cursor != "" || input.Limit != nil || input.PageSize != nil || input.Revision < 1 {
+	if !draftCode.MatchString(code) || !decode(w, r, &input) || !input.explicitWindow() ||
+		input.hasPagination() || input.Revision < 1 {
 		fail(w, r, "invalid draft preview", 400)
 		return
 	}
@@ -28,7 +28,7 @@ func (d Directory) previewElapsed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	draft, err := d.Bindings.ReadProjectDraft(ctx, project, code)
-	if errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)) {
 		fail(w, r, "draft read timeout", http.StatusGatewayTimeout)
 		return
 	}
@@ -54,6 +54,11 @@ func (d Directory) previewElapsed(w http.ResponseWriter, r *http.Request) {
 		side := elapsedSide{Dataset: dataset}
 		binding, ok := byDataset[dataset]
 		if !ok {
+			for _, b := range draft.Datasets {
+				if b.Dataset == dataset {
+					return d.elapsedPG(ctx, project, q, side, b)
+				}
+			}
 			side.Reason = "binding_unavailable"
 			return side
 		}

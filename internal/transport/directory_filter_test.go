@@ -83,6 +83,7 @@ func checkDirectoryRejections(t *testing.T, path, prefix, suffix string) {
 		{`"module_id":"2"`, 404, 1},
 		{`"module_id":""`, 400, 0},
 		{`"endpoint_id":null`, 400, 0},
+		{`"record_id":null`, 400, 0},
 		{`"module_id":"1","endpoint_id":""`, 400, 0},
 		{`"module_id":"+1"`, 400, 0},
 		{`"endpoint_id":"0101"`, 400, 0},
@@ -96,6 +97,58 @@ func checkDirectoryRejections(t *testing.T, path, prefix, suffix string) {
 		handler.ServeHTTP(w, r)
 		if w.Code != tc.status || directory.checks != tc.checks || infra != 0 || bindings.reads != 0 {
 			t.Errorf("%s: status %d, directory %d, Infra %d, bindings %d", tc.filter, w.Code, directory.checks, infra, bindings.reads)
+		}
+	}
+}
+
+func TestTemplateValuesBeforePublicationLookup(t *testing.T) {
+	d := Directory{Bindings: new(bindingProbe), CountSources: new(pg.CountRegistry)}
+	for _, tc := range []struct {
+		params string
+		status int
+	}{
+		{`"page":1,"page_size":1,"filters":null`, 400},
+		{`"page":1,"page_size":1,"filters":{"record_id":null}`, 400},
+		{`"page":1,"page_size":1,"filters":{"record_id":""}`, 404},
+		{`"page":1000000,"page_size":200`, 404},
+		{`"page":1000001,"page_size":1`, 400},
+		{`"page":1,"page_size":201`, 400},
+		{`"page":0,"page_size":1`, 400},
+	} {
+		out, _ := requestDefinitionRead(t, d, "/sql-results/events", `{"start_us":0,"end_us":1,`+tc.params+"}")
+		if out.Code != tc.status {
+			t.Errorf("%s got %d want %d", tc.params, out.Code, tc.status)
+		}
+	}
+}
+
+func TestDirectoryInputBeforeProjectLookup(t *testing.T) {
+	const root = "/v1/projects/A/modules"
+	const batch = `"active_from_us":0,"items":[{"method":"GET","path":"/orders","name":"orders"}]}`
+	lookups := 0
+	d := Directory{Store: new(directoryProbe), ProjectExists: func(context.Context, string) (bool, error) {
+		lookups++
+		return false, nil
+	}}
+	token := strings.Repeat("t", 32)
+	h := d.Routes(nil, nil, []Client{{Name: "console", Scope: "A", Token: token, Directory: true, Queries: true}}, nil, nil, nil)
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/01", ""},
+		{"PATCH", "/+1", `{"name":"new"}`},
+		{"GET", "/1/endpoints/01", ""},
+		{"POST", "/01/endpoint-imports", "{" + batch},
+		{"GET", "?after_id=01", ""},
+		{"GET", "/1/endpoints?after_id=%2B1", ""},
+		{"POST", "/1/endpoint-imports", `{"apply":true,"active_to_us":null,` + batch},
+		{"POST", "/1/endpoint-imports", `{"apply":null,` + batch},
+	} {
+		lookups = 0
+		req := httptest.NewRequest(tc.method, root+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 400 || lookups != 0 {
+			t.Errorf("%s %s %s: status=%d lookups=%d", tc.method, tc.path, tc.body, w.Code, lookups)
 		}
 	}
 }

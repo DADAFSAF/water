@@ -70,6 +70,13 @@ func FactsAt(subject model.ObjectRef, at, cutoff time.Time, facts []Fact) ([]Fac
 	return out, nil
 }
 
+// Compare revisions by instant, independent of source zone or monotonic clock.
+func (r PropertyRecord) utc() PropertyRecord {
+	r.Occurred = r.Occurred.UTC()
+	r.Available = r.Available.UTC()
+	return r
+}
+
 func selectVisible(subject model.ObjectRef, at, cutoff time.Time, facts iter.Seq[PropertyRecord]) ([]PropertyRecord, error) {
 	key, err := subject.Index()
 	if err != nil || at.IsZero() || cutoff.IsZero() {
@@ -93,8 +100,7 @@ func selectVisible(subject model.ObjectRef, at, cutoff time.Time, facts iter.Seq
 		if !f.valid() {
 			return nil, errors.New("invalid assertion")
 		}
-		f.Occurred = f.Occurred.UTC()
-		f.Available = f.Available.UTC()
+		f = f.utc()
 		if err := selected.add(key, f.Fact, f); err != nil {
 			return nil, err
 		}

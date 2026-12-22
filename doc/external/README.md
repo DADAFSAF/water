@@ -2,9 +2,17 @@
 
 [调用方配置、在线文档与多语言生成](clients.md)
 
+**OpenAPI 1.20.0** 支持同一 PG 数据集的多套查询模板和按对象计算耗时。
+
+1. 保留可选的 `query_template` 作为默认模板。在 `query_templates` 中另存最多 16 个同绑定内名称唯一的模板。每项包含 `name`、`fields`、可选 `filters`、`generated_sql` 和 `sql`。名称用 1 至 128 个英文字母、数字、点、下划线或短横线，排除单独的 `.` 和 `..`。模板随绑定一起发布。
+2. 在预览和已发布的 `sql-results` 请求体里加 `"template_name":"newest"` 选择命名模板。省略时只查默认模板。显式空字符串或 null 返回 400，找不到指定模板或缺少默认模板返回 422。普通查询允许确认后的手改 SQL，仍须通过模板校验。
+3. 用 PG 提供耗时观测时，建立名为 `elapsed` 的模板。按顺序投影 `object_id, record_id, revision, occurred_at_us, available_at_us, retracted, coverage_complete`，过滤字段仅选 `object_id`。各字段映射到独立列，保留项目隔离映射，确认 SQL 必须等于生成稿。起点、终点分别指定数据集，可混用 HTTP 和 PG。两侧各自读取，不保证跨来源事务快照。
+4. 耗时查询按项目和对象读取截止时刻已可知的历史，每侧最多 200 行，重复投递也占额度。先选记录修订，再处理撤回与发生时间窗口。超过上限、修订冲突或覆盖不足时不输出猜测值。PG 无行无法证明对象不存在。来源须如实声明覆盖情况，不能仅凭存在一条记录就填 true。
+5. 发布结果中 PG 一侧包含 `adapter: "postgres"`。用结果中的发布 ID 和数据集读取 `GET /v1/projects/{project}/publications/{publication}/dataset-bindings/{dataset}`，核对 `binding_id` 和 `digest`。HTTP 仍读同路径下的 `bindings/{dataset}`。历史绑定可查不代表原始输入已留存。
+
 **OpenAPI 1.19.0** 的业务日请求数趋势增加可选的 `previous.half_hour_counts` 和 `current.half_hour_counts`。两期按共同覆盖起点起算，每段 1,800,000,000 微秒，最后一段截到各自的 `end_us`，含开始不含结束。每期 1 至 48 个非负整数，合计为该期请求数。不可比时省略，旧服务未返回时不能用总量推算。上期为零仍能核对数量，涨跌幅不可算。
 
-**OpenAPI 1.18.0** 在所有操作的成功与错误响应中声明 `X-Request-ID`。Water 为每次 HTTP 调用单独生成标识，重试同一业务请求也会变化。发布与回退的请求体字段 `request_id` 用于业务幂等，重试时按原操作约定复用。代理本身拒绝请求时可能没有 Water 响应头。
+**OpenAPI 1.18.0** 在所有操作的成功与错误响应中声明 `X-Request-ID`。Water 为每次 HTTP 调用单独生成标识，重试同一业务请求也会变化。发布与回退的请求体字段 `request_id` 用于关联审计记录。服务端按草稿修订号和预期发布 ID 检查并发冲突，不按 `request_id` 重放成功响应。若响应丢失，先查询当前发布和历史记录，再决定是否重试。代理本身拒绝请求时可能没有 Water 响应头。
 
 读取草稿遇到非法定义编码返回 400。查询耗时发布列表时，已配置的 Infra 确认项目不存在会返回 404。调用方需要结构化错误时发送 `Accept: application/json`。排查时可记录操作名、HTTP 状态、错误码和响应头里的追踪标识，不记录令牌或业务正文。
 
@@ -49,7 +57,7 @@ $history.Rounds
 
 列表按数字 ID 升序。默认每页 50 条，可传 `limit=1` 至 `100`。有后续记录时，响应在 `items` 之外返回字符串 `next_after_id`，下一次用 `after_id` 传回。最后一页省略游标，空页返回 `{"items":[]}`。列表保留生效区间，包含历史登记。接口列表要求模块确实属于当前项目，模块不存在或归属不匹配时返回 404。分页期间按实时目录读取，各页可以观察到不同时间的登记状态。
 
-模块创建传 `name`、`active_from_us`，可选 `active_to_us`。接口创建另传 `method` 和 `path`，可选 `description`。时间使用 Unix 微秒，结束须晚于开始。接口的有效期须完全落在所属模块的有效期内，可与模块同时开始或结束。越界或在有结束时间的模块下登记无结束时间的接口时返回 400。允许在有效期内补录历史接口。创建成功返回 201 和十进制字符串 ID。改名仅传 `name`，成功返回 204。
+模块创建传 `name`、`active_from_us`，可选 `active_to_us`。接口创建另传 `method` 和 `path`，可选 `description`。时间使用 Unix 微秒，结束须晚于开始。接口的有效期须完全落在所属模块的有效期内，可与模块同时开始或结束。越界或在有结束时间的模块下登记无结束时间的接口时返回 400。允许在有效期内补录历史接口。创建成功返回 201 和十进制字符串 ID。路径中的模块、接口编号和分页游标 `after_id` 均须为无前导零的正十进制整数，不能含正号，最大值为 `9223372036854775807`。改名仅传 `name`，成功返回 204。
 
 创建前，Water 调用配置地址上的 Infra 项目登记详情，核对返回的项目 ID。登记存在即可创建，部署启用状态不影响目录。Infra 详情返回 404 时，Water 返回 404，其他上游异常返回 503。GET 和 PATCH 直接检查 Water 中的归属。当前 Infra 请求只使用服务器配置的地址，目录客户端的凭据只用于 Water 鉴权。
 
@@ -81,7 +89,7 @@ HTTP 绑定每条包含 `dataset`、`service`、`path`、`contract`。一个数�
 [{"scope":"mall-project","service":"mall","contract":"observations-v1","url":"http://127.0.0.1:8091/observations/payment"}]
 ```
 
-只有配置 `authoritative: true` 的来源才可声明对象不存在。成功返回 `page` 和发布 ID、绑定 ID、绑定摘要、数据集、服务引用及契约版本。未找到项目内发布或绑定返回 404，当前绑定不支持 HTTP 观测时返回 422，已发布绑定没有对应的服务端登记返回 503，上游失败或契约无效返回 502，超过 50 秒查询预算返回 504。保留旧地址登记才能重读旧发布的来源，来源数据是否仍可按原截止复现由来源契约决定。此接口读取单页规范观测。
+HTTP 观测页的 `coverage.complete` 为真时，`missing_partitions` 必须省略或为空数组。若两者矛盾，直接读观测返回 502，时间差查询保留另一侧证据，耗时为空。只有配置 `authoritative: true` 的来源才可声明对象不存在。成功返回 `page` 和发布 ID、绑定 ID、绑定摘要、数据集、服务引用及契约版本。未找到项目内发布或绑定返回 404，当前绑定不支持 HTTP 观测时返回 422，已发布绑定没有对应的服务端登记返回 503，上游失败或契约无效返回 502，超过 50 秒查询预算返回 504。选版、读取绑定与业务取数共用这 50 秒。截止后不会从 HTTP 绑定继续查找 ES 绑定。保留旧地址登记才能重读旧发布的来源，来源数据是否仍可按原截止复现由来源契约决定。此接口读取单页规范观测。
 
 ### 查询耗时发布版本
 
@@ -93,9 +101,9 @@ HTTP 绑定每条包含 `dataset`、`service`、`path`、`contract`。一个数�
 
 日常请求通过 `/v1/projects/{project}/definitions/{definition}` 发起。读取明细使用 `POST .../observations/{dataset}`，读取 PG 计数使用 `POST .../counts/{dataset}`，读取耗时使用 `POST .../elapsed`。服务端每次固定一个已发布版本并返回 `publication_id`。只有草稿时返回 404。
 
-请求可填 `start_us` 与 `end_us`，也可填写 `day` 和 `time_zone`。省略 `as_of_us` 时采用请求开始时刻，显式填写则按该时刻取可见观测。PG 计数可按发布绑定映射填写字符串 `module_id` 和 `endpoint_id`。显式复查继续使用 `/publications/{publication}/...`。
+当前定义下的观测、时间差和计数查询在微秒区间（`start_us` 与 `end_us`）和业务日（`day` 与 `time_zone`）中二选一。选用微秒区间时省略 `day` 和 `time_zone`，显式传空串或 `null` 返回 400。草稿时间差试算和指定发布的时间差查询必须明确提交微秒区间与 `as_of_us`，不接受业务日或时区。观测、时间差、PG 统计和 SQL 模板查询的微秒时间字段接受整数（含 `0`），显式 `null` 返回 400。仅在接口允许省略 `as_of_us` 时，缺省值为请求开始时刻。PG 计数可按发布绑定映射填写字符串 `module_id` 和 `endpoint_id`。显式复查继续使用 `/publications/{publication}/...`。
 
-ES 普通查询每次续页使用新的请求截止，游标用于保留排序位置。切换窗口或物理来源后，旧游标失效时从第一页重查。绑定或原始数据变化可能影响跨页结果。
+可选分页字段不用时请省略，显式传入 `null` 返回 400。时间差试算和查询不接受分页字段。ES 自动截止模式续页会更新可知截止，显式截止模式需沿用原值。游标绑定项目、对象、窗口、批次大小、字段映射、索引地址和注册来源的 `source_ref`、`resource_ref`、`version`。切换资源或升级到此版后，旧游标返回 400 时请清空游标，从第一页重查。仅切换发布且上述条件不变时可继续翻页。绑定或原始数据变化可能影响跨页结果。
 
 ### 对象快照
 
@@ -130,7 +138,7 @@ ES 普通查询每次续页使用新的请求截止，游标用于保留排序�
 
 在项目路径下调用 `POST /sql-templates/generate`，提交 PG `binding`、逻辑输出 `fields` 和可选 `filters`，取得 `generated_sql`。从 OpenAPI 1.8.1 起，模板试算和正式模板取数在执行超时时返回 HTTP 504，不将超时解释为空行集。模板使用已登记资源，绑定须映射 `project_id`、`occurred_at_us`、`available_at_us` 和稳定的 `record_id`。
 
-绑定的 `query_template` 包含 `fields`、可选 `filters`、`generated_sql` 和确认的 `sql`。可编辑两个生成排序键的升降序。调用 `POST /sql-templates/preview` 时提交绑定与时间、过滤及分页参数，仅允许第 1 页、1 至 20 条。生成和预览使用项目目录凭据，预览与正式查询的同步预算均为 50 秒。保存到定义草稿后按正常发布流程生效。正式查询使用 `POST /definitions/{definition}/sql-results/{dataset}`，请求参数包括 `start_us`、`end_us`、可选 `as_of_us`、`page`、`page_size` 及声明的 `filters`。结果附该次实际采用的发布 ID。正式读取使用项目查询凭据，页码从 1 开始，每页 1 至 200 条。过滤键须与模板声明一致，值均为字符串。省略截止时每次读取使用新的请求时间。见 [CLI 示例](clients.md#pg-模板结果)。
+绑定的 `query_template` 包含 `fields`、可选 `filters`、`generated_sql` 和确认的 `sql`。可编辑两个生成排序键的升降序。调用 `POST /sql-templates/preview` 时提交绑定与时间、过滤及分页参数，仅允许第 1 页、1 至 20 条。生成和预览使用项目目录凭据，预览与正式查询的同步预算均为 50 秒。保存到定义草稿后按正常发布流程生效。正式查询使用 `POST /definitions/{definition}/sql-results/{dataset}`，请求参数包括 `start_us`、`end_us`、可选 `as_of_us`、`page`、`page_size` 及声明的 `filters`。结果附该次实际采用的发布 ID。正式读取使用项目查询凭据，页码为 1 至 1,000,000，每页 1 至 200 条。过滤键须与模板声明一致，值均为字符串。没有过滤条件时省略 `filters`。试算和正式查询均拒绝显式 `null` 的过滤对象或过滤值，返回 400。若输出别名遮蔽了底层排序键，生成的 SQL 会为该键加表名限定。存在此类冲突的旧模板需重新生成并确认后发布。省略截止时每次读取使用新的请求时间。见 [CLI 示例](clients.md#pg-模板结果)。
 
 ### 原始观测分页
 
@@ -152,7 +160,7 @@ ES 普通查询每次续页使用新的请求截止，游标用于保留排序�
 
 ### 按业务日对比请求数
 
-在当前定义的统计路径追加 `/trend`，使用 `POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}/trend`。输入示例为 `{"day":"today","time_zone":"Asia/Shanghai","outcome":"failed"}`。可选筛选与统计切片相同，可传 `as_of_us`。两期固定同一发布、同一可知截止及一个 PG 只读快照。
+在当前定义的统计路径追加 `/trend`，使用 `POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}/trend`。输入示例为 `{"day":"today","time_zone":"Asia/Shanghai","outcome":"failed"}`。可选筛选与统计切片相同，可传 `as_of_us`。两期固定同一发布、同一可知截止及一个 PG 只读快照。上期取当地日历前一天。任一必要的午夜不存在时返回 400，午夜重复时取较早一次。
 
 - `previous` 和 `current` 分别报告前一业务日和所选业务日。各自的 `start_us`、`end_us` 是实际计数窗口，左闭右开。`coverage` 描述原业务日的来源覆盖。`version` 为重算采用的发布 ID 或来源汇总的口径标识。`count: null` 表示缺数。
 - 两期使用相同字段映射和筛选，已登记视图需要按当前规则提供历史明细。沿用 `progress_relation` 的水位及分区证据。普通业务日按较短的已确认时段比较。无法确认覆盖或遇到非 24 小时业务日时保留两侧值，报告原因。可比时 `delta` 为本期减上期，`change_percent` 为百分数字符串，保留两位小数，正负中点均向远离零的方向舍入。例如从 32 降至 31，返回 `"-3.13"`。零基线只显示差额。
@@ -181,7 +189,7 @@ ES 普通查询每次续页使用新的请求截止，游标用于保留排序�
 
 ### 统计切片与事实分页
 
-现有 PG `counts/{dataset}` 请求支持可选 `outcome`。取值为 `failed`、`succeeded` 或 `unknown`，省略时读取全部结果。来源须映射 `outcome_known` 与 `outcome_failed`。所有聚合统计均按筛选后的集合计算，页面显示当前筛选。可选 `min_duration_us` 是包含边界的非负整数，要求同时传入 `module_id`、`endpoint_id` 且绑定映射 `duration_us`。缺少对应来源映射时返回 422。
+现有 PG `counts/{dataset}` 请求支持可选 `outcome`。取值为 `failed`、`succeeded` 或 `unknown`，省略时读取全部结果。汇总、趋势和明细请求中，不使用的选项应省略。显式传入空字符串作为 outcome 或 group_by，或将筛选、分组、分页或布尔选项设为 null，返回 400。趋势允许用 `{"slice":{"channel":null}}` 选择未归属记录。来源须映射 `outcome_known` 与 `outcome_failed`。所有聚合统计均按筛选后的集合计算，页面显示当前筛选。可选 `min_duration_us` 是包含边界的非负整数，要求同时传入 `module_id`、`endpoint_id` 且绑定映射 `duration_us`。缺少对应来源映射时返回 422。
 
 需要按同一条件读取事实时，为该 PG 资源在 `WATER_PG_SOURCES` 配置 `"details":true`，并在发布绑定中将 `record_id` 映射到来源在项目内唯一的非空记录键。Water 在统计响应中返回 `details_supported:true`。随后可调用 `POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}/details`。请求使用相同的窗口与筛选字段，再加 `page`（从 1 开始）和 `page_size`（1 至 200）。结果包含本次发布、数据集、事实记录，以及 `has_more`。OpenAPI 1.16.0 起每页都返回 `start_us`、`end_us`、`as_of_us` 和 `queried_at_us`。前两项为左闭右开的发生窗口，后两项分别为可知截止和本次请求开始时间，单位均为 Unix 微秒。排序依次按发生时间和来源记录键倒序，查询每次按当时生效的发布和可见数据重新执行。相对业务日也在每次请求重新解析。连续翻页可能看到新补入的记录。
 
@@ -221,9 +229,9 @@ OpenAPI 1.11.0 的 `POST /v1/queries/member-sum` 接收[单组试算请求](../.
 
 1. 用 `snapshot_id` 标记本批输入，`group_id` 指定目标整体。`measure` 是调用方确认可加的度量，`unit` 是目标单位。一个请求只使用一套成员编号、一个关系来源和一个度量。编号、名称、单位及证据引用均为非空字符串，首尾不含空白，最多 256 个 UTF-8 字节。
 2. `sample_at_us` 声明整批取值所代表的时点。调用方先按该时点解析取值，再将每个成员的一项取值写入 `samples`。每项给出 `member_id`、十进制字符串 `value`（最多 64 字节）、`unit`、可知时刻 `available_at_us` 和 `evidence_ref`。修改取值时点需要重新提供样本。Water 不从多条取值中猜测应使用哪一版。
-3. `links` 用 `member_id` 与 `record_id` 标识一条关系。提供正整数 `revision`、`group_id`、生效起点 `from_us`、可选的失效时刻 `until_us`、`available_at_us` 和 `evidence_ref`。撤回用更高修订、原记录键及 `retracted=true`，省略目标组和失效时刻。先在 `as_of_us` 以内选最高可见修订，再按 `membership_at_us` 判断是否落在左闭右开的有效期。相同成员的多条有效关系保留各自证据，成员只计一次。
+3. `links` 用 `member_id` 与 `record_id` 标识一条关系。提供正整数 `revision`、`group_id`、生效起点 `from_us`、可选的失效时刻 `until_us`、`available_at_us` 和 `evidence_ref`。未指定失效时刻时省略 `until_us`。撤回用更高修订、原记录键及 `retracted=true`，省略目标组和失效时刻。`until_us`、`group_id`、`retracted` 均不接受显式 `null`。手填试算传入上述空值返回 400，业务来源返回上述空值时已发布查询返回 502。先在 `as_of_us` 以内选最高可见修订，再按 `membership_at_us` 判断是否落在左闭右开的有效期。相同成员的多条有效关系保留各自证据，成员只计一次。
 4. 仅使用截止时已可见的入选成员取值。同版关系冲突或入选成员有多条可见取值返回 422。缺必要范围或时间参数返回 400。`relations_complete` 须按此次成员时点及截止声明，未知时传 false，`expected` 与 `total` 均为 null。由调用方保证声明有依据。
-5. `valid` 是有效取值数。`gaps` 区分缺样本、错误单位与无效格式。覆盖不足或成员为空时 `total` 为 null。有效合计用十进制字符串返回，零值保留。返回的 `links` 和 `samples` 只包含选中且可见的依据。普通查询不归档，复查时请保留原始请求与响应。
+5. `valid` 是有效取值数。`gaps` 区分缺样本、错误单位与无效格式。即使关系覆盖未知，`missing_sample` 仍统计已知入选成员中没有可见取值的人数。每人仅计一次，单位错误或格式无效的取值单独统计。覆盖不足或成员为空时 `total` 为 null。有效合计用十进制字符串返回，零值保留。返回的 `links` 和 `samples` 只包含选中且可见的依据。普通查询不归档，复查时请保留原始请求与响应。
 
 工作台进入「对象快照 → 成员汇总试算」，载入示例或粘贴完整 JSON。留空沿用样本的成员时点，填入 20 只覆盖本次请求的 `membership_at_us`。样本中 B 在 20 退出，C 在 20 加入。取值时点 20、可知截止 30 不变，成员时点 10 得 8，时点 20 得 12。两次合计对应不同成员集合，不能据此推断同一批成员的增长。
 
@@ -278,7 +286,7 @@ OpenAPI 1.13.0 支持当前统计、按发布复查统计和当前统计事实�
 
 PG 的 `drift.metric` 还可指向辅助来源。遇到 `coverage` 时核对窗口进度和分区数组，原始明细仍可单独查询。遇到 `assignment` 时核对归属关系视图及撤回标志，按原归属查询不依赖该视图。遇到 `daily_summary` 时核对历史日汇总的版本、筛选和计数列。修复来源列后可重试原请求，修改已发布的映射则需重新发布。覆盖未确认时不要把缺失的涨跌幅填成零。
 
-HTTP 观测页必须声明对象、存在性、记录数组和覆盖情况。覆盖不完整时提供原因。快照无记录时显式返回 `"observation": null`，省略此字段会返回字段诊断。指定 `at_us` 后，非空快照还必须包含 `observed_at_us`。ES 的消息、模块编号、接口编号和名称可以缺省，返回时须符合已登记的单值映射。
+HTTP 观测页必须声明对象、存在性、记录数组和覆盖情况。覆盖不完整时提供原因。快照无记录时显式返回 `"observation": null`，省略此字段会返回字段诊断。指定 `at_us` 后，非空快照还必须包含 `observed_at_us`。ES 的消息、模块编号、接口编号和名称可以缺省，返回时须符合已登记的单值映射，不能为 `null` 或空数组。ES 搜索提前终止时，明细查询返回 502，不返回记录或续页游标。
 
 PG 可在结果标志之外增加 `fields.outcome_raw`，指向文本列。数值状态码可由来源视图转为文本。业务方负责在视图里定义未映射状态并将其标为未知。只有 known 为真、failed 非空且已配置的原始码非空值（非 NULL）时才计入已知。明细按可用性返回原始 `outcome_raw`，例如 `"599"`。总量包含未知，失败率分母只包括已知，分母为零时省略失败率。
 
@@ -324,6 +332,12 @@ go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -public
 ```
 
 查询令牌从当前进程的 `WATER_TOKEN` 读取。命令只访问已发布耗时查询接口，正常输出样本名称和通过状态，失败时返回非零并报告字段类别。它核对响应中的发布 ID、对象、窗口、可知截止、耗时值和两侧证据，也接受经证据支持的预期缺失结果。来源记录和凭据不写入命令输出。远程服务使用 HTTPS，本机回环可用 HTTP。
+
+[商城导出验收样例](../../testdata/httpobs/order-export-acceptance.json) 与商城 tools/water/sample.json 的合成记录配套，覆盖首次可见前后、更正落在窗口右界、扩大窗口和超出导出覆盖。运行 `./scripts/test-catalog.ps1 -OrderExport` 时，测试将该清单交给命令共用的只读验收器。真实验收要替换为独立核对的清单，不能从待验收响应生成预期。不要将真实清单、订单明细或凭据提交到仓库。
+
+同一份清单需要连续复核时，在上述命令末尾追加 `-rounds 30 -pause 2s`。默认只跑一轮，轮数范围 1 到 1000。多轮模式每次请求完成后再等待，默认 1 秒，允许 100 毫秒到 1 分钟。始终串行执行，清单只读取一次，发布 ID 和可知截止保持不变。每轮打印累计通过数、总耗时和最慢单次耗时。发现不一致立即退出，报告样例名称和轮次。样例名称不要包含订单号等敏感值。该命令使用 Water 查询令牌，不能直接替代 Console 浏览器会话。
+
+验收工具对每侧的合并证据检查页数和容量。`pages_read` 若提供必须是 1 至 3 的整数，省略时按单页核对，后续页读取失败且保留了证据时必须提供。每页最多 200 条，多页需要有效的 `snapshot_ref` 和完整覆盖。合并结果只能证明总量是否超限，无法还原每一页的实际条数。
 
 验收工具会先独立核对清单。记录发生时间必须在左闭右开窗口内，发生和可见时间均不得晚于可知截止。两侧都有记录时，耗时必须等于终点减起点的微秒差。逆序或溢出分别使用 `end_before_start` 或 `duration_overflow`，耗时为空。任一侧缺记录时整体原因为 `incomplete_evidence`。
 
@@ -473,6 +487,7 @@ Invoke-RestMethod "$base/v1/tasks/evolution" -Method Post -Headers $headers -Con
 - 使用配置好的 PostgreSQL 来源时，提交 `publication` 和 `source`，省略 `changes`。详见[来源模式](#evolution-source)。
 - `changes` 只接受有前后态的变化及撤回。空数组表示调用方确认没有变化，终态沿用初态。仅有快照无法证明变化，不应据此提交任务。
 - 每条变化用稳定 id 和正整数 revision 标识。先筛选 available_at_us ≤ as_of_us，同 ID 选择最大可见修订。同版内容冲突报错。较晚才可读的记录不会出现在响应里。最新可见版 retracted 为 true 时该 ID 撤回，不能退回旧版。
+- 提供 `initial_state` 时必须为非空白字符串。内联变化的 `retracted` 可以省略或传布尔值。`order_scope` 和 `position` 须同时省略或同时提供，前者为非空白字符串，后者为整数（含 0）。这些字段显式传 `null` 或顺序字段不成对时，同步与异步均返回 400，不登记任务。可用原幂等键提交修正后的请求。
 - 发生时间落在 [window_start_us, window_end_us) 内才参与接续。所有时间均为有符号 Unix 微秒，0 有效。同刻多条须给同一来源的 order_scope 及互异的 position。不得用请求顺序替代。
 - 返回 applied 及 excluded，排除原因包括 outside_window 和 retracted。样例先收到 return，再收到 enter，按发生时间执行 A → B → A。将 as_of_us 从 40 改到 39 时只可见 enter，终态为 B。
 - 缺少时间依据、同刻歧义、断链等返回 HTTP 422 和 code，可定位时包含 ids，不返回部分轨迹。同步计算不保存输入和结果，不负责调度、重试或补算。
@@ -571,7 +586,7 @@ binding:
 | 字段 | 含义 |
 | --- | --- |
 | `window_start_us`、`window_end_us` | 覆盖声明对应的准确窗口，两端为 Unix 微秒整数 |
-| `available_at_us` | 声明首次可用于查询的时刻，Unix 微秒整数。项目、对象、窗口及可知时间组合应唯一 |
+| `available_at_us` | 声明首次可用于查询的时刻，Unix 微秒整数，必填。缺失时无法判定先后，该项目、对象和窗口在所有截止下均拒绝还原。项目、对象、窗口及可知时间组合应唯一 |
 | `initial_state` | 窗口开始前的状态，须匹配已发布定义 |
 | `complete` | 业务来源对窗口内变化覆盖完整性的声明 |
 | `evidence_ref` | 业务来源提供的非空证据引用 |
@@ -584,7 +599,7 @@ binding:
 | --- | --- |
 | `missing_initial_evidence` | 未找到该窗口在指定截止前的起点声明，检查对象键、窗口与可知截止 |
 | `missing_or_conflicting_initial_evidence` | 核对声明起点、请求起点与已发布的状态定义 |
-| `invalid_track_coverage` | 核对最新声明的必填值以及同一可见时刻是否重复 |
+| `invalid_track_coverage` | 先检查同一项目、对象和窗口下是否有 `available_at_us` 为 NULL 的声明，再核对最新声明的必填值及可见时刻是否并列 |
 | `history_limit_exceeded` | 单对象可见来源行超过 10,000，含旧修订和重投。先检查来源视图与重复投递。页面减小页长不会减少轨迹读取行数 |
 | `source_unavailable` | 检查来源可用性与读取权限 |
 
@@ -644,9 +659,9 @@ $proof = ./scripts/replay-evolution.ps1 -BuildSha256 $build -Snapshot $snapshotP
 Get-Content -Raw testdata/lifecycle/property-history.json | go run ./cmd/water query --mode property-history
 ```
 
-1. [输入示例](../../testdata/lifecycle/property-history.json) 中所有记录属于同一 subject。复合键按声明顺序填写。属性声明采用 Name、Type、Mutability，记录的 text 是该类型与单位下的原文。最多 5000 条，单值最多 4096 字节，仍受 HTTP 总体大小限制。每条记录在 text、`null:true`、`retracted:true` 中选一项。仅 mutable 的非空变化可标 `change:true`。
+1. [输入示例](../../testdata/lifecycle/property-history.json) 中所有记录属于同一 subject。复合键按声明顺序填写。属性声明采用 Name、Type、Mutability，记录的 text 是该类型与单位下的原文。最多 5000 条，单值最多 4096 字节，仍受 HTTP 总体大小限制。每条记录在 text、`null:true`、`retracted:true` 中选一项。仅 mutable 的非空变化可标 `change:true`。显式空值请传 `"null":true` 并省略 `text`。`text`、`null`、`change`、`retracted` 传 JSON 空值 `null` 均返回 400。
 2. 时间都是 Unix 微秒。先保留 available_at_us 不晚于 as_of_us 的最高可见修订，再排除撤回和 occurred_at_us 晚于 at_us 的记录。示例在截止 30 时两来源冲突，截止 35 时更正生效，值为 waiting。原始输入的旧版可供调用方独立留存，响应只含选中记录。
-3. 每个来源取最近时点的全部依据。同刻异值也构成冲突。可选 authority 指定裁决来源，其有唯一值时仍保留 conflict 和双方依据。显式空值用 explicit_null 区分。confirmed_changes 只统计已确认变化，未知时为 null。fixed_conflict 只对固定属性有有效值时给出判断。
+3. 每个来源取最近时点的全部依据。同刻异值也构成冲突。标识符按原文比较，普通数值和时间点按值比较，入选记录保留原文。可选 authority 指定裁决来源，其有唯一值时仍保留 conflict 和双方依据。显式空值用 explicit_null 区分。可选声明 `authority`、`property.Mutability`、`property.Type.Identifier` 和 `property.Type.Unit` 不使用时可省略，显式传 JSON 空值返回 400。指定 `authority` 时与记录的 `source` 使用相同格式，长度为 1 至 256 字节，首尾不得有空白。confirmed_changes 只统计已确认变化，未知时为 null。fixed_conflict 只对固定属性有有效值时给出判断。
 
 ### 已发布成员查询的关系方向
 
@@ -663,6 +678,6 @@ Get-Content -Raw testdata/lifecycle/property-history.json | go run ./cmd/water q
 }
 ```
 
-先校验方向、连通性和终点，再连同绑定发布。每条路径最多 16 步，每个绑定最多 64 条边、32 条候选路径。一条候选自动采用。多条未选时先返回 HTTP 409 和 `code=path_required`、choices、binding_digest，尚未请求来源。工作台选择路径后重新查询。CLI 在原有四个参数之外传 `"relationship_path":["viewer"]`。未绑定或逆向误用返回 422。
+先校验方向、连通性和终点，再连同绑定发布。每条路径最多 16 步，每个绑定最多 64 条边、32 条候选路径。一条候选自动采用。多条未选时先返回 HTTP 409 和 `code=path_required`、choices、binding_digest，尚未请求来源。工作台选择路径后重新查询。CLI 在原有四个参数之外传 `"relationship_path":["viewer"]`。未选路径时省略该字段。显式传入 `null`、空数组、超过 16 步或方向名不符合 `^[A-Za-z0-9._-]{1,128}$` 返回 400。格式合法但未绑定或逆向误用返回 422。
 
 来源按顺序接收重复的 direction 参数，负责按指定路径生成成员快照，并在快照顶层回显完整 relationship_path。丢失或次序不符返回 502。Water 成功响应同时带路径和绑定摘要。未声明 routing 的旧绑定保持原行为。这里没有跨源自动 JOIN。

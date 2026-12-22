@@ -76,10 +76,12 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 		mux.HandleFunc(currentObservationsPattern, keys.protect(directory.readBoundObservations))
 		if directory.ObservationSources != nil {
 			mux.HandleFunc(publishedMembersPattern, keys.protect(directory.readPublishedMembers))
-			mux.HandleFunc(elapsedPattern, keys.protect(directory.measureElapsed))
-			mux.HandleFunc(currentElapsedPattern, keys.protect(directory.measureElapsed))
-			mux.HandleFunc(elapsedPreviewPattern, keys.protect(directory.previewElapsed))
 		}
+	}
+	if directory.Bindings != nil && (directory.ObservationSources != nil || directory.CountSources != nil) {
+		mux.HandleFunc(elapsedPattern, keys.protect(directory.measureElapsed))
+		mux.HandleFunc(currentElapsedPattern, keys.protect(directory.measureElapsed))
+		mux.HandleFunc(elapsedPreviewPattern, keys.protect(directory.previewElapsed))
 	}
 	if apply != nil {
 		mux.Handle("POST /v1/tasks/evolution", keys.protect(keys.limitEvolution(evolutionTask(store, apply, history, runs))))

@@ -42,7 +42,7 @@ func TestElapsedBindingTimeoutPreservesOtherSide(t *testing.T) {
 			return side
 		}
 		read := func(dataset string) elapsedSide {
-			return d.readElapsedSide(ctx, "demo", "pub", dataset, load)
+			return d.readElapsedSide(ctx, "demo", "pub", dataset, source.Query{}, load)
 		}
 		start := time.Now()
 		result := evaluateElapsed(catalog.ElapsedSpec{Start: "start", End: "end"}, source.Query{ObjectID: "object"}, read)
@@ -107,7 +107,7 @@ func TestElapsedBindingEvidenceAtDeadline(t *testing.T) {
 		d := Directory{Bindings: bindingCompletedAtDeadline{}}
 		ctx, cancel := context.WithTimeout(t.Context(), budget.Query)
 		defer cancel()
-		side := d.readElapsedSide(ctx, "demo", "pub", "receipt", func(side elapsedSide, _ catalog.HTTPBinding) elapsedSide {
+		side := d.readElapsedSide(ctx, "demo", "pub", "receipt", source.Query{}, func(side elapsedSide, _ catalog.HTTPBinding) elapsedSide {
 			t.Fatal("source read started after the deadline")
 			return side
 		})

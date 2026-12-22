@@ -19,5 +19,4 @@ snapshots AS (
  JOIN history h ON e.at_us>=h.valid_from AND e.at_us<h.valid_to
  WHERE EXISTS (SELECT 1 FROM items WHERE order_id=o.id)
 )
-SELECT string_agg(concat_ws('/',at_us,cutoff,id,amount,state,label),',' ORDER BY at_us,cutoff)
-FROM snapshots;
+SELECT at_us, cutoff, concat_ws('/',at_us,cutoff,id,amount,state,label) FROM snapshots;

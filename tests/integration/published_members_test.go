@@ -70,6 +70,9 @@ func (m *memberService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func prepareMemberResponse(snapshot map[string]any, at int) bool {
 	switch at {
+	case 9:
+		snapshot["relations_complete"] = false
+		snapshot["samples"] = snapshot["samples"].([]any)[:1]
 	case 11:
 		snapshot["samples"] = snapshot["samples"].([]any)[:1]
 	case 12:
@@ -88,6 +91,10 @@ func prepareMemberResponse(snapshot map[string]any, at int) bool {
 		snapshot["membership_at_us"] = 19
 	case 19:
 		delete(snapshot, "relations_complete")
+	case 22:
+		snapshot["links"].([]any)[1].(map[string]any)["until_us"] = nil
+	case 23:
+		snapshot["links"].([]any)[0].(map[string]any)["retracted"] = nil
 	}
 	return true
 
@@ -167,7 +174,16 @@ func TestPublishedMemberRead(t *testing.T) {
 				t.Fatal(at, got)
 			}
 		}
-		if m.reads.Load() != 12 {
+		for _, at := range []int{22, 23} {
+			body["membership_at_us"] = at
+			h.call(t, "query", "POST", path, body, 502)
+		}
+		body["membership_at_us"] = 9
+		partial := h.call(t, "query", "POST", path, body, 200)
+		if partial["expected"] != nil || partial["total"] != nil || !reflect.DeepEqual(partial["gaps"], map[string]any{"missing_sample": float64(1)}) {
+			t.Fatal(partial)
+		}
+		if m.reads.Load() != 15 {
 			t.Fatal(m.reads.Load())
 		}
 	})
@@ -193,6 +209,10 @@ func TestPublishedMemberPaths(t *testing.T) {
 		choices := h.call(t, "query", "POST", path, body, 409)
 		if !reflect.DeepEqual(choices["choices"], []any{[]any{"owner"}, []any{"viewer"}}) {
 			t.Fatal(choices)
+		}
+		for _, invalid := range []any{nil, []string{}, []string{"bad path"}, make([]string, 17)} {
+			body["relationship_path"] = invalid
+			h.call(t, "query", "POST", path, body, 400)
 		}
 		body["relationship_path"] = []string{"owned"}
 		h.call(t, "query", "POST", path, body, 422)

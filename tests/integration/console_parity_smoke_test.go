@@ -3,10 +3,16 @@
 package integration
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DADAFSAF/water/internal/catalog"
 	"github.com/DADAFSAF/water/internal/storage/postgres"
@@ -73,6 +80,9 @@ INSERT INTO counts VALUES
 INSERT INTO assignments VALUES
  ('demo',2,103,'prior',1,0,0,381600000000,false,2,103,'before-move'),
  ('demo',2,103,'transfer',1,381900000000,381600000000,NULL,false,1,100,'after-move');
+ALTER TABLE counts ADD COLUMN rev bigint DEFAULT 1, ADD COLUMN withdrawn boolean DEFAULT false,
+ ADD COLUMN covered boolean DEFAULT true, ADD COLUMN finished bigint;
+UPDATE counts SET finished=occurred+7 WHERE row_id='first';
 GRANT SELECT ON counts,slice_progress,track_coverage,assignments TO `
 
 func publishParityCounts(t *testing.T, store postgres.Store) (string, string) {
@@ -121,10 +131,11 @@ func (f listingSource) verifyConsoleParity(t *testing.T, store postgres.Store) {
 		cmd.Dir = os.Getenv("WATER_SMOKE_CONSOLE_ROOT")
 		for _, item := range os.Environ() {
 			name := strings.ToUpper(item)
-			if !strings.HasPrefix(name, "WATER_") && !strings.HasPrefix(name, "PGPASSWORD=") {
+			if !strings.HasPrefix(name, "WATER_") && !strings.HasPrefix(name, "PGPASSWORD=") && !strings.HasPrefix(name, "NODE_EXTRA_CA_CERTS=") && !strings.HasPrefix(name, "NODE_TLS_REJECT_UNAUTHORIZED=") {
 				cmd.Env = append(cmd.Env, item)
 			}
 		}
+		cmd.Env = append(cmd.Env, gatewayTLSFiles(t)...)
 		cmd.Env = append(cmd.Env, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo", "WATER_LOCAL_TOKEN="+s.token,
 			"WATER_LOCAL_EVOLUTION_TOKEN="+s.token, "WATER_LOCAL_DIRECTORY_TOKEN="+binary.directoryToken,
 			"WATER_SMOKE_CLI="+cli, "WATER_SMOKE_PUBLICATION="+pub, "WATER_SMOKE_DEFINITION="+def, "WATER_SMOKE_STATS_PUBLICATION="+statsPub)
@@ -196,4 +207,29 @@ func buildConsoleCLI(t *testing.T) string {
 		t.Fatalf("build CLI: %v %s", err, out)
 	}
 	return cli
+}
+
+// Trust an ephemeral loopback certificate only in the smoke-test child.
+// t.TempDir removes both files after the Node gateway has exited.
+func gatewayTLSFiles(t *testing.T) []string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	requireDirectorySQL(t, err)
+	now := time.Now()
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	requireDirectorySQL(t, err)
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	requireDirectorySQL(t, err)
+	root := t.TempDir()
+	crt, path := filepath.Join(root, "loopback.pem"), filepath.Join(root, "key.pem")
+	requireDirectorySQL(t, os.WriteFile(crt, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+	requireDirectorySQL(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), 0600))
+	return []string{"NODE_EXTRA_CA_CERTS=" + crt, "WATER_SMOKE_TLS_KEY=" + path}
 }

@@ -19,6 +19,7 @@ import (
 type elapsedDeclarationProbe struct {
 	BindingStore
 	failure error
+	delayed bool
 }
 
 const declarationID = "11111111-1111-1111-1111-111111111111"
@@ -28,6 +29,9 @@ func (elapsedDeclarationProbe) ActivePublication(context.Context, string, string
 }
 
 func (p elapsedDeclarationProbe) ReadElapsedSpec(ctx context.Context, _, _ string) (catalog.ElapsedSpec, error) {
+	if p.delayed && p.failure != nil {
+		<-ctx.Done()
+	}
 	if p.failure != nil {
 		return catalog.ElapsedSpec{}, p.failure
 	}
@@ -48,13 +52,14 @@ func TestPublishedElapsedDeclarationErrors(t *testing.T) {
 		elapsed time.Duration
 	}{
 		{"timeout", nil, http.StatusGatewayTimeout, "gateway_timeout", budget.Query},
+		{"driver error at deadline", errors.New("query interrupted"), http.StatusGatewayTimeout, "gateway_timeout", budget.Query},
 		{"missing", catalog.ErrElapsedNotFound, http.StatusNotFound, "not_found", 0},
 		{"unavailable", errors.New("catalog down"), http.StatusServiceUnavailable, "service_unavailable", 0},
 	} {
 		for _, kind := range []string{"publications", "definitions"} {
 			t.Run(kind+"/"+tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					d := Directory{Bindings: elapsedDeclarationProbe{failure: tc.failure}, ObservationSources: reg}
+					d := Directory{Bindings: elapsedDeclarationProbe{failure: tc.failure, delayed: tc.elapsed > 0}, ObservationSources: reg}
 					out, elapsed := requestPublishedElapsed(t, d, kind)
 					if out.Code != tc.status || elapsed != tc.elapsed ||
 						!strings.Contains(out.Body.String(), `"code":"`+tc.code+`"`) {

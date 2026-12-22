@@ -31,7 +31,7 @@ func TestUnknownProjectStopsBeforeResolution(t *testing.T) {
 		{"members", d.readPublishedMembers, `{"group_id":"G","membership_at_us":1,"sample_at_us":2,"as_of_us":3}`, false},
 		{"snapshot", d.readSnapshot, `{"object_id":"a","at_us":2,"as_of_us":5}`, false},
 		{"draft", d.previewElapsed, `{"revision":1,"object_id":"a","start_us":0,"end_us":5,"as_of_us":5}`, false},
-		{"template", d.previewTemplate, `{"page":1,"page_size":2}`, false},
+		{"template", d.previewTemplate, `{"start_us":0,"end_us":1,"page":1,"page_size":2}`, false},
 		{"publications", d.listElapsedPublications, "", false},
 		{"modules", d.list(false), "", false},
 		{"module", d.record(false), "", false},

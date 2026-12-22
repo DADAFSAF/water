@@ -87,7 +87,7 @@
 | MemberSample.value、unit | string | 十进制取值文本和实际单位，单位须与目标一致才能参与计算 |
 | origin | string | 响应固定为 caller |
 | expected、valid | integer 或 null、integer | 关系覆盖未知时应有人数为 null。有效取值数始终给出 |
-| gaps | object | missing_sample、wrong_unit、invalid_format 等原因对应的缺口数量 |
+| gaps | object | missing_sample、wrong_unit、invalid_format 等原因对应的缺口数量。关系覆盖未知时，missing_sample 只统计已知入选成员中缺少可见取值的人数 |
 | total | string 或 null | 精确合计。无有效成员或覆盖不足时为 null |
 
 ## TimelineRequest → History

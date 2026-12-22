@@ -47,3 +47,13 @@ func (d Directory) pinRead(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	return pub, !bindingFailure(w, r, err)
 }
+
+// Query reads share the same budget across publication selection and binding
+// resolution. A late binding must not start a business read.
+func queryBindingFailure(ctx context.Context, w http.ResponseWriter, r *http.Request, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		fail(w, r, "source binding lookup timeout", http.StatusGatewayTimeout)
+		return true
+	}
+	return bindingFailure(w, r, err)
+}

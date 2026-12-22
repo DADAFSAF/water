@@ -17,50 +17,62 @@ const boundObservationsPattern = "POST /v1/projects/{project}/publications/{publ
 type observationPageRequest struct {
 	Object string `json:"object_id"`
 	countWindow
-	Limit    *int   `json:"limit"`
-	PageSize *int   `json:"page_size"`
-	Cursor   string `json:"cursor"`
+	Limit    queryOption[*int]    `json:"limit"`
+	PageSize queryOption[*int]    `json:"page_size"`
+	Cursor   queryOption[*string] `json:"cursor"`
 }
 
 func (p *observationPageRequest) resolve(target readTarget, started time.Time) bool {
 	if target.definition == "" {
-		return p.Day == "" && p.Zone == "" && p.valid()
+		return p.explicitWindow()
 	}
-	if p.Cutoff == nil {
+	if p.Cutoff.value == nil {
 		cutoff := started.UnixMicro()
-		p.Cutoff = &cutoff
+		p.Cutoff.value = &cutoff
 	}
 	q, err := p.countWindow.resolve(target.project, started)
 	if err != nil {
 		return false
 	}
-	p.Start, p.End, p.Cutoff = &q.StartUS, &q.EndUS, &q.AsOfUS
+	p.Start.value, p.End.value, p.Cutoff.value = &q.StartUS, &q.EndUS, &q.AsOfUS
 	return p.valid()
+}
+
+func (p observationPageRequest) explicitWindow() bool {
+	return p.Day == "" && p.Zone == "" && p.valid()
 }
 
 func (p observationPageRequest) valid() bool {
 	return strings.TrimSpace(p.Object) != "" && len(p.Object) <= 512 &&
-		p.Start != nil && p.End != nil && p.Cutoff != nil && *p.Start < *p.End &&
-		(p.Limit == nil || p.PageSize == nil) && validPageLimit(p.Limit) && validPageLimit(p.PageSize) && len(p.Cursor) <= 4096
+		p.Start.value != nil && p.End.value != nil && p.Cutoff.value != nil && *p.Start.value < *p.End.value &&
+		(p.Limit.value == nil || p.PageSize.value == nil) && validPageLimit(p.Limit.value) && validPageLimit(p.PageSize.value) && (p.Cursor.value == nil || len(*p.Cursor.value) <= 4096)
+}
+
+func (p observationPageRequest) hasPagination() bool {
+	return p.Cursor.value != nil || p.Limit.value != nil || p.PageSize.value != nil
 }
 
 func validPageLimit(n *int) bool { return n == nil || (*n >= 1 && *n <= 200) }
 
 func (p observationPageRequest) query() source.Query {
 	limit := 50
-	if p.Limit != nil {
-		limit = *p.Limit
-	} else if p.PageSize != nil {
-		limit = *p.PageSize
+	if p.Limit.value != nil {
+		limit = *p.Limit.value
+	} else if p.PageSize.value != nil {
+		limit = *p.PageSize.value
 	}
-	return source.Query{ObjectID: p.Object, StartUS: *p.Start, EndUS: *p.End, AsOfUS: *p.Cutoff, Cursor: p.Cursor, Limit: limit}
+	var cursor string
+	if p.Cursor.value != nil {
+		cursor = *p.Cursor.value
+	}
+	return source.Query{ObjectID: p.Object, StartUS: *p.Start.value, EndUS: *p.End.value, AsOfUS: *p.Cutoff.value, Cursor: cursor, Limit: limit}
 }
 
 type observationBinding struct{ ID, Digest, Dataset, Service, Contract string }
 
 func (d Directory) resolveObservation(ctx context.Context, project, pub, dataset string) (source.ObservationReader, observationBinding, error) {
 	binding, err := d.Bindings.ReadHTTPBinding(ctx, project, pub, dataset)
-	if errors.Is(err, source.ErrObservationUnsupported) {
+	if ctx.Err() == nil && errors.Is(err, source.ErrObservationUnsupported) {
 		return d.resolveSearch(ctx, project, pub, dataset)
 	}
 	if err != nil {
@@ -98,7 +110,7 @@ func (d Directory) readBoundObservations(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Resolve supplies a default cutoff. Only an implicit cutoff may change between pages.
-	refresh := target.definition != "" && input.Cutoff == nil
+	refresh := target.definition != "" && input.Cutoff.value == nil
 	if !input.resolve(target, started) {
 		fail(w, r, "invalid observation query", 400)
 		return
@@ -111,7 +123,7 @@ func (d Directory) readBoundObservations(w http.ResponseWriter, r *http.Request)
 	}
 	q := input.query()
 	q.RefreshVisibility = refresh
-	if target.definition != "" && input.Limit == nil && input.PageSize == nil {
+	if target.definition != "" && input.Limit.value == nil && input.PageSize.value == nil {
 		q.Limit = 20
 	}
 	d.readObservationPage(ctx, w, r, pub, q, started)
@@ -126,7 +138,7 @@ type observationWindow struct {
 
 func (d Directory) readObservationPage(ctx context.Context, w http.ResponseWriter, r *http.Request, pub string, q source.Query, started time.Time) {
 	reader, binding, err := d.resolveObservation(ctx, r.PathValue("project"), pub, r.PathValue("dataset"))
-	if bindingFailure(w, r, err) {
+	if queryBindingFailure(ctx, w, r, err) {
 		return
 	}
 	page, err := reader.Read(ctx, q)

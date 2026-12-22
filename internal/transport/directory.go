@@ -185,8 +185,7 @@ func (d Directory) read(ctx context.Context, w http.ResponseWriter, r *http.Requ
 }
 
 func directoryID(r *http.Request, name string) (int64, bool) {
-	n, err := strconv.ParseInt(r.PathValue(name), 10, 64)
-	return n, err == nil && n > 0
+	return parseDirectoryID(r.PathValue(name))
 }
 
 func directoryFailure(w http.ResponseWriter, r *http.Request, err error) bool {

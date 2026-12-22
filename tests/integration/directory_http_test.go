@@ -87,6 +87,7 @@ func TestDirectoryHTTP(t *testing.T) {
 			t.Fatalf("unexpected directory record: %v", got)
 		}
 		verifyDirectoryPages(t, store, req, token, recordID(t, m), recordID(t, e))
+		verifyImportPeriod(t, req, token, module)
 		verifyBindingAPI(t, req, token, clients[4].Token, calls)
 		verifyLegacyDraftIsolation(t, store, req, token)
 		verifyReleaseSwitch(t, req, token, clients[4].Token, func(enabled bool) {
@@ -459,4 +460,18 @@ func assertDraftPreview(t *testing.T, got map[string]any, id string, rev, want f
 		start["page"] == nil || end["page"] == nil {
 		t.Fatalf("unexpected draft trial: %v", got)
 	}
+}
+
+func verifyImportPeriod(t *testing.T, req func(string, string, string, string, int) map[string]any, token, module string) {
+	t.Helper()
+	path := module + "/endpoint-imports"
+	const batch = `"active_from_us":0,"items":[{"method":"GET","path":"/period","name":"period"}]}`
+	req("POST", path, token, `{"apply":true,"active_to_us":null,`+batch, 400)
+	preview := req("POST", path, token, "{"+batch, 200)
+	if preview["applied"] != false || preview["conflicts"] != float64(0) {
+		t.Fatal(preview)
+	}
+	req("POST", path, token, `{"apply":true,"active_to_us":1,`+batch, 200)
+	req("POST", path, token, `{"apply":true,`+batch, 409)
+	req("POST", path, token, strings.Replace(`{"apply":true,`+batch, `"active_from_us":0`, `"active_from_us":1`, 1), 200)
 }

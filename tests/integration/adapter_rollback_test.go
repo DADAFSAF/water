@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -106,6 +107,8 @@ func TestAdapterRollback(t *testing.T) {
 			t.Fatal(rejected)
 		}
 		check(second, "[[second] [first]]")
+		checkRollbackGuards(t, db, store, id, first, second)
+		check(second, "[[second] [first]]")
 		result := cli(body, "model", "rollback", "P", id)
 		restored := result["publication_id"].(string)
 		if restored == first || restored == second {
@@ -133,4 +136,38 @@ func publishAdapterVersions(t *testing.T, store postgres.Store, b catalog.Datase
 	second, err := store.SwitchProjectDraft(t.Context(), change)
 	requireDirectorySQL(t, err)
 	return id, first, second
+}
+
+func checkRollbackGuards(t *testing.T, db *sql.DB, store postgres.Store, id, first, second string) {
+	t.Helper()
+	ctx := t.Context()
+	target, err := store.ReadRelease(ctx, "P", id, first)
+	requireDirectorySQL(t, err)
+	for _, guard := range []string{"sources", "templates"} {
+		blocked := store
+		seen := false
+		reject := func(d catalog.BoundDraft) error {
+			// Only v1 references both the SQL template and the search dataset.
+			seen = d.Scope == "P" && len(d.Datasets) == 2
+			return catalog.ErrInvalidBinding
+		}
+		if guard == "sources" {
+			blocked.ValidateSources = reject
+		} else {
+			blocked.ValidateTemplates = reject
+		}
+		change := catalog.Change{Definition: id, Scope: "P", Actor: "writer", Revision: 2,
+			RequestID: "reject-" + guard, ExpectedPublication: second, RollbackTo: target.Version}
+		pub, err := blocked.SwitchProjectDraft(ctx, change)
+		if !seen || pub != "" || !errors.Is(err, catalog.ErrInvalidBinding) {
+			t.Fatalf("%s: checked historical bindings=%t, publication=%q, err=%v", guard, seen, pub, err)
+		}
+		var audited bool
+		requireDirectorySQL(t, db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE request_id=$1)", change.RequestID).Scan(&audited))
+		history, err := store.ReleaseHistory(ctx, "P", id, "", 3)
+		requireDirectorySQL(t, err)
+		if audited || len(history) != 2 || history[0].Publication != second || !history[0].Active {
+			t.Fatalf("%s: rejected rollback changed history: %+v, audited=%t", guard, history, audited)
+		}
+	}
 }

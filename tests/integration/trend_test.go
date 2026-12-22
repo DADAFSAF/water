@@ -37,8 +37,13 @@ func TestTrendCoverageAndRules(t *testing.T) {
 		checkAlignedTrend(t, run())
 		exec(`UPDATE stats_slice SET module=2 WHERE occurred>=144000000000 AND row_id LIKE '%http'`)
 		group := func(key string, scope any, status int) map[string]any {
-			return h.call(t, token, "POST", path+"requests/trend", map[string]any{"day": "1970-01-03", "time_zone": "Asia/Shanghai", "outcome": "failed", "group_by": key, "slice": scope}, status)
+			req := map[string]any{"day": "1970-01-03", "time_zone": "Asia/Shanghai", "outcome": "failed", "group_by": key}
+			if scope != nil {
+				req["slice"] = scope
+			}
+			return h.call(t, token, "POST", path+"requests/trend", req, status)
 		}
+		group("channel", map[string]string(nil), 400) // A typed nil map encodes as an explicit null.
 		result := group("channel", nil, 200)
 		groups := result["groups"].([]any)
 		if len(groups) != 2 || groups[0].(map[string]any)["delta"] != float64(-1) || groups[1].(map[string]any)["delta"] != float64(1) {
@@ -149,9 +154,11 @@ INSERT INTO stats_slice
   FROM generate_series(1,201) n;`)
 		requireDirectorySQL(t, err)
 		run := func(at int64, slice map[string]*string) map[string]any {
-			return h.call(t, token, "POST", path+"requests/trend", map[string]any{
-				"day": "1970-01-03", "time_zone": "UTC", "as_of_us": at, "group_by": "channel", "slice": slice,
-			}, 200)
+			req := map[string]any{"day": "1970-01-03", "time_zone": "UTC", "as_of_us": at, "group_by": "channel"}
+			if slice != nil {
+				req["slice"] = slice
+			}
+			return h.call(t, token, "POST", path+"requests/trend", req, 200)
 		}
 		const cutoff = 259200000000
 		exact := run(cutoff, nil)
@@ -171,6 +178,29 @@ INSERT INTO stats_slice
 		empty := run(cutoff, map[string]*string{"kind": nil})
 		if empty["reason"] != "zero_baseline" || empty["delta"] != float64(0) || empty["groups"] != nil || empty["group_reason"] != nil {
 			t.Fatal(empty)
+		}
+	})
+}
+
+func TestTrendCalendarBoundaries(t *testing.T) {
+	withCatalog(t, func(t *testing.T, db *sql.DB, store postgres.Store) {
+		h, path, token := sliceRouter(t, db, store)
+		for _, tc := range []struct {
+			day, zone string
+			status    int
+		}{
+			{"2026-03-09", "America/Havana", 400}, // Previous midnight skipped.
+			{"2011-12-31", "Pacific/Apia", 400},   // Previous date skipped.
+			{"2026-11-02", "America/Havana", 200}, // Previous midnight repeated.
+		} {
+			result := h.call(t, token, "POST", path+"requests/trend", map[string]any{"day": tc.day, "time_zone": tc.zone}, tc.status)
+			if tc.status == 200 {
+				prev := result["previous"].(map[string]any)
+				cur := result["current"].(map[string]any)
+				if prev["end_us"] != cur["start_us"] || prev["end_us"].(float64)-prev["start_us"].(float64) != 25*3600000000 || result["delta"] != nil {
+					t.Fatal(result)
+				}
+			}
 		}
 	})
 }

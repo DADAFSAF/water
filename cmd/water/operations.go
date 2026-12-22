@@ -95,6 +95,9 @@ func bindPath(pattern string, args []string) (string, error) {
 }
 
 func commandPath(id, pattern string, args []string) (string, error) {
+	if (id == "getEvolutionRun" || id == "cancelEvolutionRun") && (len(args) != 1 || !runID.MatchString(args[0])) {
+		return "", errors.New("invalid run ID")
+	}
 	if id == "listElapsedPublications" {
 		return catalogPath(pattern, args)
 	}

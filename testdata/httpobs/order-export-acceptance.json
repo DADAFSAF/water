@@ -1,0 +1,164 @@
+{
+  "cases": [
+    {
+      "name": "before-receipt",
+      "query": {
+        "object_id": "demo",
+        "start_us": 0,
+        "end_us": 50,
+        "as_of_us": 29
+      },
+      "elapsed_unit": "us",
+      "elapsed_us": null,
+      "start": {
+        "dataset": "paid",
+        "service": "orders",
+        "contract": "v1",
+        "record": {
+          "record_id": "pay",
+          "module_id": "1",
+          "endpoint_id": "2",
+          "revision": 1,
+          "occurred_at_us": 10,
+          "available_at_us": 11
+        }
+      },
+      "end": {
+        "dataset": "receipt",
+        "service": "orders",
+        "contract": "v1",
+        "reason": "missing_observation"
+      },
+      "reason": "incomplete_evidence"
+    },
+    {
+      "name": "first-receipt",
+      "query": {
+        "object_id": "demo",
+        "start_us": 0,
+        "end_us": 50,
+        "as_of_us": 30
+      },
+      "elapsed_unit": "us",
+      "elapsed_us": 10,
+      "start": {
+        "dataset": "paid",
+        "service": "orders",
+        "contract": "v1",
+        "record": {
+          "record_id": "pay",
+          "module_id": "1",
+          "endpoint_id": "2",
+          "revision": 1,
+          "occurred_at_us": 10,
+          "available_at_us": 11
+        }
+      },
+      "end": {
+        "dataset": "receipt",
+        "service": "orders",
+        "contract": "v1",
+        "record": {
+          "record_id": "receipt",
+          "module_id": "2",
+          "endpoint_id": "3",
+          "revision": 1,
+          "occurred_at_us": 20,
+          "available_at_us": 30
+        }
+      }
+    },
+    {
+      "name": "corrected-to-right-edge",
+      "query": {
+        "object_id": "demo",
+        "start_us": 0,
+        "end_us": 50,
+        "as_of_us": 60
+      },
+      "elapsed_unit": "us",
+      "elapsed_us": null,
+      "start": {
+        "dataset": "paid",
+        "service": "orders",
+        "contract": "v1",
+        "record": {
+          "record_id": "pay",
+          "module_id": "1",
+          "endpoint_id": "2",
+          "revision": 1,
+          "occurred_at_us": 10,
+          "available_at_us": 11
+        }
+      },
+      "end": {
+        "dataset": "receipt",
+        "service": "orders",
+        "contract": "v1",
+        "reason": "missing_observation"
+      },
+      "reason": "incomplete_evidence"
+    },
+    {
+      "name": "corrected-receipt",
+      "query": {
+        "object_id": "demo",
+        "start_us": 0,
+        "end_us": 51,
+        "as_of_us": 60
+      },
+      "elapsed_unit": "us",
+      "elapsed_us": 40,
+      "start": {
+        "dataset": "paid",
+        "service": "orders",
+        "contract": "v1",
+        "record": {
+          "record_id": "pay",
+          "module_id": "1",
+          "endpoint_id": "2",
+          "revision": 1,
+          "occurred_at_us": 10,
+          "available_at_us": 11
+        }
+      },
+      "end": {
+        "dataset": "receipt",
+        "service": "orders",
+        "contract": "v1",
+        "record": {
+          "record_id": "receipt",
+          "module_id": "2",
+          "endpoint_id": "3",
+          "revision": 2,
+          "occurred_at_us": 50,
+          "available_at_us": 60
+        }
+      }
+    },
+    {
+      "name": "outside-audit",
+      "query": {
+        "object_id": "demo",
+        "start_us": 0,
+        "end_us": 51,
+        "as_of_us": 91
+      },
+      "elapsed_unit": "us",
+      "elapsed_us": null,
+      "start": {
+        "dataset": "paid",
+        "service": "orders",
+        "contract": "v1",
+        "reason": "incomplete_coverage"
+      },
+      "end": {
+        "dataset": "receipt",
+        "service": "orders",
+        "contract": "v1",
+        "reason": "incomplete_coverage"
+      },
+      "reason": "incomplete_evidence"
+    }
+  ]
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,25 +13,10 @@ import (
 
 const snapshotPattern = "POST /v1/projects/{project}/publications/{publication}/snapshots/{dataset}"
 
-// A missing clock uses the default. Explicit null must not silently select the latest state.
-type snapshotClock struct {
-	value *int64
-}
-
-// UnmarshalJSON accepts only a supplied integer microsecond, including zero.
-func (c *snapshotClock) UnmarshalJSON(data []byte) error {
-	us, err := strconv.ParseInt(string(data), 10, 64)
-	if err != nil {
-		return err
-	}
-	c.value = &us
-	return nil
-}
-
 type snapshotRequest struct {
-	Object string        `json:"object_id"`
-	At     snapshotClock `json:"at_us"`
-	AsOf   snapshotClock `json:"as_of_us"`
+	Object string         `json:"object_id"`
+	At     optionalMicros `json:"at_us"`
+	AsOf   optionalMicros `json:"as_of_us"`
 }
 
 type snapshotResponse struct {
@@ -65,7 +49,7 @@ func (d Directory) readSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reader, binding, err := d.resolveObservation(ctx, r.PathValue("project"), pub, dataset)
-	if !bindingFailure(w, r, err) {
+	if !queryBindingFailure(ctx, w, r, err) {
 		deliverSnapshot(ctx, w, r, q, snapshotResponse{
 			Publication: pub, Dataset: dataset, Binding: binding.ID, Digest: binding.Digest,
 			Service: binding.Service, Contract: binding.Contract, At: q.AtUS, AsOf: q.AsOfUS,

@@ -160,3 +160,32 @@ func ElapsedUS(startUS, endUS int64, unit string) (*big.Rat, error) {
 	difference := new(big.Int).Sub(big.NewInt(endUS), big.NewInt(startUS))
 	return new(big.Rat).SetFrac(difference, big.NewInt(scale)), nil
 }
+
+// ComparisonText normalizes validated values in the declared unit without changing identifier spelling.
+func (s Scalar) ComparisonText(text string) string {
+	if s.Identifier {
+		return text
+	}
+	switch s.Kind {
+	case Instant, Integer:
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return text
+		}
+		return strconv.FormatInt(n, 10)
+	case Decimal, Duration:
+		whole, fraction, _ := strings.Cut(strings.TrimLeft(text, "+-"), ".")
+		whole = strings.TrimLeft(whole, "0")
+		if whole == "" {
+			whole = "0"
+		}
+		if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
+			whole += "." + fraction
+		}
+		if strings.HasPrefix(text, "-") && whole != "0" {
+			return "-" + whole
+		}
+		return whole
+	}
+	return text
+}

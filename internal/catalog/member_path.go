@@ -1,11 +1,33 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/DADAFSAF/water/internal/core/model"
 	"github.com/DADAFSAF/water/internal/core/semantic"
 )
+
+// MemberPath is an explicit selection from the paths of a published binding.
+type MemberPath []string
+
+// UnmarshalJSON validates the request shape before resolving a publication.
+func (p *MemberPath) UnmarshalJSON(data []byte) error {
+	var steps []string
+	if err := json.Unmarshal(data, &steps); err != nil {
+		return err
+	}
+	if len(steps) == 0 || len(steps) > 16 {
+		return ErrInvalidBinding
+	}
+	for _, step := range steps {
+		if !bindingReference.MatchString(step) {
+			return ErrInvalidBinding
+		}
+	}
+	*p = steps
+	return nil
+}
 
 // MemberRouting declares paths from a single-key member to its group.
 // The source resolves each selected path to a bounded membership snapshot.

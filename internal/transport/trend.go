@@ -24,6 +24,8 @@ func deliverTrend(ctx context.Context, w http.ResponseWriter, r *http.Request, r
 	switch {
 	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
 		fail(w, r, "trend source timeout", 504)
+	case errors.Is(err, pg.ErrTrendCalendar):
+		fail(w, r, pg.ErrTrendCalendar.Error(), 400)
 	case fieldFailure(w, r, err):
 		return
 	case errors.Is(err, source.ErrAssignmentConflict):

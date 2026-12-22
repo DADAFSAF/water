@@ -14,15 +14,15 @@ import (
 const publishedMembersPattern = "POST /v1/projects/{project}/publications/{publication}/member-sums/{dataset}"
 
 type publishedMemberInput struct {
-	Path    []string `json:"relationship_path,omitempty"`
-	Group   string   `json:"group_id"`
-	At      *int64   `json:"membership_at_us"`
-	ValueAt *int64   `json:"sample_at_us"`
-	Cutoff  *int64   `json:"as_of_us"`
+	Path    catalog.MemberPath `json:"relationship_path,omitempty"`
+	Group   string             `json:"group_id"`
+	At      *int64             `json:"membership_at_us"`
+	ValueAt *int64             `json:"sample_at_us"`
+	Cutoff  *int64             `json:"as_of_us"`
 }
 
 func (p publishedMemberInput) valid() bool {
-	return (p.Path == nil || len(p.Path) > 0) && memberText(p.Group) && memberTime(p.At) && memberTime(p.ValueAt) && memberTime(p.Cutoff)
+	return memberText(p.Group) && memberTime(p.At) && memberTime(p.ValueAt) && memberTime(p.Cutoff)
 }
 
 type publishedMemberResult struct {
@@ -50,7 +50,7 @@ func (d Directory) readPublishedMembers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	b, err := d.Bindings.ReadHTTPBinding(ctx, project, pub, dataset)
-	if bindingFailure(w, r, err) {
+	if queryBindingFailure(ctx, w, r, err) {
 		return
 	}
 	if b.MemberSum == nil {

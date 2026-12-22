@@ -40,6 +40,12 @@ func TestOptionalFieldDrift(t *testing.T) {
 	for _, tc := range []struct{ role, column string }{
 		{"message", "msg"}, {"module_id", "mod"}, {"endpoint_id", "uri"}, {"endpoint_name", "label"},
 	} {
+		for _, empty := range [][]json.RawMessage{nil, {}} {
+			h.Fields[tc.column] = empty
+			if _, _, err := r.record(h); err == nil {
+				t.Errorf("accepted %s without a value", tc.role)
+			}
+		}
 		h.Fields[tc.column] = []json.RawMessage{json.RawMessage("true")}
 		_, _, err := r.record(h)
 		var d *source.FieldDrift

@@ -76,7 +76,7 @@ func (p Page) Validate(q Query, authoritative bool) error {
 		return errors.New("unsupported absence claim")
 	}
 	for _, item := range p.Items {
-		if err := item.validate(q); err != nil {
+		if err := item.Validate(q); err != nil {
 			return err
 		}
 	}
@@ -90,11 +90,8 @@ func (p Page) validateEnvelope() error {
 	if p.Items == nil {
 		return MissingField("items", "array")
 	}
-	if p.Coverage.Complete == nil {
-		return MissingField("coverage.complete", "boolean")
-	}
-	if !*p.Coverage.Complete && strings.TrimSpace(p.Coverage.Reason) == "" {
-		return MissingField("coverage.reason", "string")
+	if err := p.Coverage.validateObservation(); err != nil {
+		return err
 	}
 	if p.Existence != "present" && p.Existence != "unknown" && p.Existence != "absent" {
 		return MissingField("existence", "present, absent or unknown")
@@ -102,7 +99,21 @@ func (p Page) validateEnvelope() error {
 	return nil
 }
 
-func (item Record) validate(q Query) error {
+func (c Coverage) validateObservation() error {
+	if c.Complete == nil {
+		return MissingField("coverage.complete", "boolean")
+	}
+	if *c.Complete && len(c.MissingPartitions) != 0 {
+		return errors.New("complete observation coverage has missing partitions")
+	}
+	if !*c.Complete && strings.TrimSpace(c.Reason) == "" {
+		return MissingField("coverage.reason", "string")
+	}
+	return nil
+}
+
+// Validate checks the identity, revision and time boundaries of one observation.
+func (item Record) Validate(q Query) error {
 	switch {
 	case item.ObjectID == "":
 		return MissingField("object_id", "string")

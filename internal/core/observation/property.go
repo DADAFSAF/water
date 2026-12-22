@@ -120,7 +120,7 @@ func (c Reassignment) original(rows []PropertyRecord, from, to string) (Property
 			return PropertyRecord{}, errors.New("stale correction")
 		}
 		if r.Revision == c.Revision {
-			if match.Revision != 0 && !reflect.DeepEqual(match, r) {
+			if match.Revision != 0 && !reflect.DeepEqual(match.utc(), r.utc()) {
 				return PropertyRecord{}, errors.New("ambiguous correction")
 			}
 			match = r

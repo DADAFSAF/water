@@ -1,6 +1,11 @@
 package source
 
-import "context"
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+)
 
 // MemberSnapshot contains one relation history and a single resolved sample set.
 type MemberSnapshot struct {
@@ -32,6 +37,52 @@ type MemberLink struct {
 	Available *int64 `json:"available_at_us"`
 	Evidence  string `json:"evidence_ref"`
 	Retracted bool   `json:"retracted,omitempty"`
+}
+
+// Optional membership fields may be omitted, but null must not turn an
+// unknown expiry or withdrawal into an active, open-ended relationship.
+type memberField[T any] struct {
+	value *T
+}
+
+// UnmarshalJSON distinguishes an absent field from an explicit null.
+func (f *memberField[T]) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &f.value); err != nil {
+		return err
+	}
+	if f.value == nil {
+		return errors.New("null membership field")
+	}
+	return nil
+}
+
+// UnmarshalJSON applies the same field rules to caller and upstream snapshots.
+func (l *MemberLink) UnmarshalJSON(data []byte) error {
+	type link MemberLink
+	var wire struct {
+		link
+		Group     memberField[string] `json:"group_id"`
+		Until     memberField[int64]  `json:"until_us"`
+		Retracted memberField[bool]   `json:"retracted"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return err
+	}
+	row := MemberLink(wire.link)
+	row.Until = wire.Until.value
+	if wire.Retracted.value != nil {
+		row.Retracted = *wire.Retracted.value
+	}
+	if wire.Group.value != nil {
+		if *wire.Group.value == "" {
+			return errors.New("empty membership group")
+		}
+		row.Group = *wire.Group.value
+	}
+	*l = row
+	return nil
 }
 
 // MemberSample is a resolved decimal value with its own availability and evidence.

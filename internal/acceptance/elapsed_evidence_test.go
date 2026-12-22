@@ -111,7 +111,13 @@ func TestElapsedSnapshotDriftRetainsAcceptedPage(t *testing.T) {
 }
 
 func TestElapsedReadFailureRetainsConsistentPage(t *testing.T) {
-	const reason = "source_failed"
+	for _, reason := range []string{"source_timeout", "source_failed"} {
+		t.Run(reason, func(t *testing.T) { checkPartialRead(t, reason) })
+	}
+}
+
+func checkPartialRead(t *testing.T, reason string) {
+	t.Helper()
 	const page = `{"object_id":"order","existence":"present","coverage":{"complete":true},"snapshot_ref":"fixed","next_cursor":"next","items":[{"record_id":"r","object_id":"order","revision":1,"occurred_at_us":10,"available_at_us":14}]}`
 	c := reasonCase(t, reason)
 	empty := reasonResponse(reason, "null")
@@ -129,4 +135,27 @@ func TestElapsedReadFailureRetainsConsistentPage(t *testing.T) {
 	} {
 		checkComparison(t, c, bad, true)
 	}
+}
+
+func TestUnresolvedBindingHasNoPage(t *testing.T) {
+	for _, reason := range []string{"binding_unavailable", "source_unconfigured"} {
+		c := reasonCase(t, reason)
+		checkComparison(t, c, reasonResponse(reason, "null"), false)
+		checkComparison(t, c, reasonResponse(reason, `{"object_id":"order","existence":"present","coverage":{"complete":true},"items":[]}`), true)
+	}
+}
+
+func TestElapsedPageLimits(t *testing.T) {
+	const reason = "additional_pages"
+	const page = `{"object_id":"order","existence":"present","snapshot_ref":"s","coverage":{"complete":true},"next_cursor":"next","items":[]}`
+	c := reasonCase(t, reason)
+	good := strings.Replace(reasonResponse(reason, page), `"page":`+page, `"pages_read":3,"page":`+page, 1)
+	checkComparison(t, c, good, false)
+	checkComparison(t, c, strings.Replace(good, `"pages_read":3`, `"pages_read":2`, 1), true)
+	checkComparison(t, c, strings.Replace(good, `"snapshot_ref":"s"`, `"snapshot_ref":" "`, 1), true)
+
+	const row = `{"record_id":"r","object_id":"order","revision":1,"occurred_at_us":10,"available_at_us":14}`
+	full := strings.Replace(good, `"items":[]`, `"items":[`+strings.Repeat(row+",", 599)+row+"]", 1)
+	checkComparison(t, c, full, false)
+	checkComparison(t, c, strings.Replace(full, `"next_cursor":"next","items":[`, `"next_cursor":"next","items":[`+row+",", 1), true)
 }

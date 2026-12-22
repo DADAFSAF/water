@@ -20,14 +20,15 @@ type elapsedResponse struct {
 }
 
 type elapsedSide struct {
-	Pages    int           `json:"pages_read"`
-	Dataset  string        `json:"dataset"`
-	Service  string        `json:"service"`
-	Contract string        `json:"contract"`
-	Binding  string        `json:"binding_id"`
-	Digest   string        `json:"binding_digest"`
-	Reason   string        `json:"reason"`
-	Page     *evidencePage `json:"page"`
+	Adapter  string          `json:"adapter,omitempty"`
+	Pages    json.RawMessage `json:"pages_read"`
+	Dataset  string          `json:"dataset"`
+	Service  string          `json:"service"`
+	Contract string          `json:"contract"`
+	Binding  string          `json:"binding_id"`
+	Digest   string          `json:"binding_digest"`
+	Reason   string          `json:"reason"`
+	Page     *evidencePage   `json:"page"`
 }
 
 func compareElapsed(got elapsedResponse, publication string, c ElapsedCase) error {

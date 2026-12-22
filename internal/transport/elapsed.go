@@ -20,6 +20,7 @@ const elapsedPattern = "POST /v1/projects/{project}/publications/{publication}/e
 const currentElapsedPattern = "POST /v1/projects/{project}/definitions/{definition}/elapsed"
 
 type elapsedSide struct {
+	Adapter  string       `json:"adapter,omitempty"`
 	Dataset  string       `json:"dataset"`
 	Binding  string       `json:"binding_id,omitempty"`
 	Digest   string       `json:"binding_digest,omitempty"`
@@ -53,7 +54,7 @@ func (d Directory) measureElapsed(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	var input observationPageRequest
 	target := targetFor(r)
-	if !target.valid() || !decode(w, r, &input) || !input.resolve(target, started) || input.Cursor != "" || input.Limit != nil || input.PageSize != nil {
+	if !target.valid() || !decode(w, r, &input) || !input.resolve(target, started) || input.hasPagination() {
 		fail(w, r, "invalid elapsed query", 400)
 		return
 	}
@@ -65,7 +66,7 @@ func (d Directory) measureElapsed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, err := d.Bindings.ReadElapsedSpec(ctx, project, publication)
-	if errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)) {
 		fail(w, r, "published elapsed declaration read timeout", http.StatusGatewayTimeout)
 		return
 	}
@@ -80,7 +81,7 @@ func (d Directory) measureElapsed(w http.ResponseWriter, r *http.Request) {
 	q.Limit = 200
 	read := d.elapsedRead(ctx, project, q)
 	evidence := evaluateElapsed(spec, q, func(dataset string) elapsedSide {
-		return d.readElapsedSide(ctx, project, publication, dataset, read)
+		return d.readElapsedSide(ctx, project, publication, dataset, q, read)
 	})
 	writeRun(w, 200, elapsedResult{Publication: publication, elapsedEvidence: evidence})
 }
@@ -109,13 +110,21 @@ func evaluateElapsed(spec catalog.ElapsedSpec, q source.Query, read func(string)
 	return result
 }
 
-func (d Directory) readElapsedSide(ctx context.Context, project, publication, dataset string, read elapsedRead) elapsedSide {
+func (d Directory) readElapsedSide(ctx context.Context, project, publication, dataset string, q source.Query, read elapsedRead) elapsedSide {
 	side := elapsedSide{Dataset: dataset}
 	if ctx.Err() != nil {
 		side.Reason = "source_timeout"
 		return side
 	}
 	binding, err := d.Bindings.ReadHTTPBinding(ctx, project, publication, dataset)
+	if errors.Is(err, source.ErrObservationUnsupported) && ctx.Err() == nil {
+		var pg catalog.PublishedDatasetBinding
+		pg, err = d.Bindings.ReadDatasetBinding(ctx, project, publication, dataset)
+		if err == nil {
+			side.Binding, side.Digest = pg.ID, pg.Digest
+			return d.elapsedPG(ctx, project, q, side, pg.DatasetBinding)
+		}
+	}
 	if err != nil {
 		side.Reason = "binding_unavailable"
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -141,6 +150,10 @@ func (d Directory) elapsedRead(ctx context.Context, project string, q source.Que
 	loads := make(map[observationReadKey]func() (waterquery.ObservationPages, error))
 	return func(side elapsedSide, binding catalog.HTTPBinding) elapsedSide {
 		side.Service, side.Contract = binding.Service, binding.Contract
+		if d.ObservationSources == nil {
+			side.Reason = "source_unconfigured"
+			return side
+		}
 		reader, err := d.ObservationSources.Resolve(project, binding)
 		if err != nil {
 			side.Reason = "source_unconfigured"
@@ -195,4 +208,21 @@ func elapsedEvent(page source.Page, cutoff int64) (int64, string) {
 			OccurredUS: *r.Occurred, AvailableUS: *r.Available, Retracted: r.Retracted})
 	}
 	return metric.SelectElapsedEvent(candidates, cutoff)
+}
+
+func (d Directory) elapsedPG(ctx context.Context, project string, q source.Query, side elapsedSide, b catalog.DatasetBinding) elapsedSide {
+	side.Adapter = "postgres"
+	side.Service, side.Contract = b.Source, b.Version
+	if d.CountSources == nil {
+		side.Reason = "source_unconfigured"
+		return side
+	}
+	page, err := d.CountSources.ElapsedPage(ctx, project, b, q)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return elapsedReadResult(side, waterquery.ObservationPages{}, err, q.AsOfUS)
+	}
+	return elapsedReadResult(side, waterquery.ObservationPages{Page: &page, Count: 1}, nil, q.AsOfUS)
 }

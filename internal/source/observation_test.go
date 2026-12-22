@@ -33,3 +33,11 @@ func TestPageLimitAndCoverageAreIndependent(t *testing.T) {
 		t.Fatal("accepted more than the requested limit")
 	}
 }
+
+func TestMissingPartitionCannotProveAbsence(t *testing.T) {
+	complete := true
+	p := Page{ObjectID: "X", Existence: "absent", Items: []Record{}, Coverage: Coverage{Complete: &complete, MissingPartitions: []string{"p"}}}
+	if err := p.Validate(Query{ObjectID: "X", EndUS: 10, AsOfUS: 10, Limit: 1}, true); err == nil {
+		t.Fatal("accepted absence despite missing partition")
+	}
+}

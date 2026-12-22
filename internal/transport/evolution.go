@@ -26,6 +26,7 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 		}
 		var body struct {
 			evolutionRequest
+			Initial queryLabel      `json:"initial_state"`
 			Source  json.RawMessage `json:"source"`
 			Changes json.RawMessage `json:"changes"`
 		}
@@ -33,6 +34,7 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 			fail(w, r, "invalid request", http.StatusBadRequest)
 			return
 		}
+		body.Request.Initial = string(body.Initial)
 		var selected *task.History
 		if body.Source != nil {
 			var name string
@@ -47,9 +49,8 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 			}
 			selected = history
 		} else if body.Changes != nil {
-			dec := json.NewDecoder(bytes.NewReader(body.Changes))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&body.Request.Changes) != nil || body.Request.Changes == nil {
+			body.Request.Changes, ok = inlineChanges(body.Changes)
+			if !ok {
 				fail(w, r, "invalid request", http.StatusBadRequest)
 				return
 			}
@@ -81,6 +82,33 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 		}
 		writeEvolution(w, result, problem)
 	}
+}
+
+// Check optional evidence before submitting a run. Once decoded into task.Change,
+// null would otherwise look like a live revision with no ordering evidence.
+func inlineChanges(raw []byte) ([]task.Change, bool) {
+	var rows []struct {
+		task.Change
+		Retracted queryOption[bool]   `json:"retracted"`
+		Scope     queryLabel          `json:"order_scope"`
+		Position  queryOption[*int64] `json:"position"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&rows) != nil || rows == nil {
+		return nil, false
+	}
+	changes := make([]task.Change, len(rows))
+	for i, row := range rows {
+		if (row.Scope == "") != (row.Position.value == nil) {
+			return nil, false
+		}
+		change := row.Change
+		change.Retracted = row.Retracted.value
+		change.Scope, change.Position = string(row.Scope), row.Position.value
+		changes[i] = change
+	}
+	return changes, true
 }
 
 // Preserve the synchronous 503 contract while identifying unusable source data.

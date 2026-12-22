@@ -43,22 +43,58 @@ func (s Store) ReadRelease(ctx context.Context, scope, definition, pub string) (
 	if err != nil {
 		return r, err
 	}
-	var body struct {
-		Elapsed *catalog.ElapsedSpec `json:"elapsed"`
-	}
-	if err = json.Unmarshal(raw, &body); err != nil {
-		return r, err
-	}
 	r.Declaration = raw
 	r.From = at.UnixMicro()
-	r.Scope, r.Elapsed = scope, body.Elapsed
-	r.HTTP = []catalog.HTTPBinding{}
-	err = s.loadReleaseBindings(ctx, &r)
+	r.Scope = scope
+	err = loadReleaseBindings(ctx, s.DB, &r)
+	if err == nil {
+		err = r.Validate()
+	}
 	return r, err
 }
 
-func (s Store) loadReleaseBindings(ctx context.Context, r *catalog.ReleaseSnapshot) error {
-	rows, err := s.DB.QueryContext(ctx, `SELECT dataset_code,adapter,source_ref,resource_ref,mapping,digest,
+// rollbackVersion checks the immutable target under the definition lock.
+// Use the transaction connection even when the metadata pool has only one slot.
+func (s Store) rollbackVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bool) (string, error) {
+	var target catalog.ReleaseSnapshot
+	target.Scope = c.Scope
+	err := tx.QueryRowContext(ctx, `SELECT p.version_id,v.body
+ FROM publications p JOIN definition_versions v ON v.id=p.version_id
+ WHERE p.definition_id=$1 AND p.scope_ref=$2 AND p.version_id=$3
+ AND p.effective_to IS NOT NULL LIMIT 1`, c.Definition, c.Scope, c.RollbackTo).
+		Scan(&target.Version, &target.Declaration)
+	if err != nil {
+		return "", err
+	}
+	if err := loadReleaseBindings(ctx, tx, &target); err != nil {
+		return "", err
+	}
+	// The lifecycle-only Store API also permits definitions without any sources.
+	if projectOnly || target.Elapsed != nil || len(target.HTTP)+len(target.Datasets) != 0 {
+		if err := target.Validate(); err != nil {
+			return "", err
+		}
+		if err := s.validatePublication(target.BoundDraft); err != nil {
+			return "", err
+		}
+	}
+	return activate(ctx, tx, c, target.Version)
+}
+
+type releaseReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadReleaseBindings(ctx context.Context, db releaseReader, r *catalog.ReleaseSnapshot) error {
+	var body struct {
+		Elapsed *catalog.ElapsedSpec `json:"elapsed"`
+	}
+	if err := json.Unmarshal(r.Declaration, &body); err != nil {
+		return err
+	}
+	r.Elapsed = body.Elapsed
+	r.HTTP = []catalog.HTTPBinding{}
+	rows, err := db.QueryContext(ctx, `SELECT dataset_code,adapter,source_ref,resource_ref,mapping,digest,
  capabilities->'read_only'='true'::jsonb FROM bindings WHERE version_id=$1 AND scope_ref=$2 ORDER BY dataset_code LIMIT 65`, r.Version, r.Scope)
 	if err != nil {
 		return err
@@ -69,10 +105,7 @@ func (s Store) loadReleaseBindings(ctx context.Context, r *catalog.ReleaseSnapsh
 			return err
 		}
 	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	return r.Validate()
+	return rows.Err()
 }
 
 func appendBinding(row directoryRows, d *catalog.BoundDraft) error {

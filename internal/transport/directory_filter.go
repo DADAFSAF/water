@@ -2,30 +2,11 @@ package transport
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/DADAFSAF/water/internal/catalog"
 )
-
-// A missing filter means no restriction. An explicit empty or null ID must
-// never turn a scoped request into a project-wide query.
-type directoryFilter string
-
-// UnmarshalJSON accepts only a nonempty string for a supplied directory ID.
-func (id *directoryFilter) UnmarshalJSON(data []byte) error {
-	var raw string
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw == "" {
-		return errors.New("empty directory filter")
-	}
-	*id = directoryFilter(raw)
-	return nil
-}
 
 // matchDirectory checks ownership without changing the published query grain.
 func (d Directory) matchDirectory(ctx context.Context, w http.ResponseWriter, r *http.Request, filters map[string]string) bool {
@@ -59,6 +40,10 @@ func filterID(filters map[string]string, key string) (int64, bool) {
 	if !present {
 		return 0, true
 	}
+	return parseDirectoryID(raw)
+}
+
+func parseDirectoryID(raw string) (int64, bool) {
 	if raw == "" || raw[0] < '1' || raw[0] > '9' {
 		return 0, false
 	}

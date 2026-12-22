@@ -86,16 +86,18 @@ func (d BoundDraft) Validate() error {
 		}
 		seen[b.Dataset] = true
 	}
-	if e := d.Elapsed; e != nil && !e.valid(seen) {
-		return ErrInvalidBinding
-	}
 	for _, b := range d.Datasets {
+		if e := d.Elapsed; e != nil && (b.Dataset == e.Start || b.Dataset == e.End) && !b.SupportsElapsed() {
+			return ErrInvalidBinding
+		}
 		if seen[b.Dataset] || b.Validate() != nil {
 			return ErrInvalidBinding
 		}
 		seen[b.Dataset] = true
 	}
-
+	if e := d.Elapsed; e != nil && !e.valid(seen) {
+		return ErrInvalidBinding
+	}
 	return nil
 }
 

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+
+	"github.com/DADAFSAF/water/internal/core/model"
 )
 
 func TestPropertyHistoryHTTP(t *testing.T) {
@@ -96,5 +99,88 @@ func TestPropertyEquivalentNumbers(t *testing.T) {
 	out, err := q.inspect()
 	if err != nil || out.Current == nil || *out.Current != "1.2" || out.Conflict || out.Fixed == nil || *out.Fixed || *out.Records[0].Text != "001.200" {
 		t.Fatal(out, err)
+	}
+}
+
+func TestPropertyConflictComparison(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/lifecycle/property-history.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		kind                 model.Kind
+		identifier, conflict bool
+	}{
+		{model.Instant, false, false}, {model.Integer, true, true}, {model.Decimal, true, true}, {model.Integer, false, false},
+	} {
+		var q propertyInput
+		if err := json.Unmarshal(raw, &q); err != nil {
+			t.Fatal(err)
+		}
+		q.Property.Type.Kind = tc.kind
+		q.Property.Type.Identifier = tc.identifier
+		q.Property.Mutability = model.Fixed
+		q.Records = q.Records[:2]
+		for i, v := range []string{"001", "1"} {
+			q.Records[i].Change = false
+			q.Records[i].Text = &v
+		}
+		out, err := q.inspect()
+		if err != nil || out.Fixed == nil || *out.Fixed != tc.conflict || out.Conflict != tc.conflict || len(out.Evidence) != 2 || *out.Records[0].Text != "001" {
+			t.Errorf("%s identifier=%t: fixed=%v conflict=%t err=%v", tc.kind, tc.identifier, out.Fixed, out.Conflict, err)
+		}
+	}
+}
+
+func TestPropertyHistoryNullFields(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/lifecycle/property-history.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}})
+	for _, field := range []string{`"retracted":null`, `"null":null`, `"change":null`, `"text":null,"null":true`, `"unexpected":true`, `"null":true`} {
+		body := strings.Replace(string(raw), `"change": false`, field, 1)
+		if strings.Contains(field, `"null":true`) {
+			body = strings.Replace(body, `"text": "waiting",`, "", 1)
+		}
+		req := httptest.NewRequest("POST", "/v1/queries/property-history", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer ok")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		want := 400
+		if field == `"null":true` {
+			want = 200
+		}
+		if w.Code != want {
+			t.Errorf("%s got %d want %d", field, w.Code, want)
+		}
+	}
+}
+
+func TestPropertyDeclarationOptions(t *testing.T) {
+	h := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}})
+	const body = `{"subject":{"Namespace":"lab","TypeCode":"unit","Key":[{"Name":"id","Value":"01"}]},
+    "at_us":0,"as_of_us":0,"records":[],"property":{"Name":"code","Type":{"Code":"code","Kind":"integer"}}}`
+	for _, tc := range []struct {
+		field, option string
+		want          int
+	}{
+		{`"at_us"`, `"authority":null`, 400},
+		{`"at_us"`, `"authority":""`, 400},
+		{`"at_us"`, `"authority":" a "`, 400},
+		{`"Name":"code"`, `"Mutability":null`, 400},
+		{`"Kind"`, `"Identifier":null`, 400},
+		{`"Kind"`, `"Unit":null`, 400},
+		{`"Kind"`, `"Identifier":false,"Unit":""`, 200},
+		{`"Name":"code"`, `"Mutability":""`, 200},
+	} {
+		input := strings.Replace(body, tc.field, tc.option+","+tc.field, 1)
+		req := httptest.NewRequest("POST", "/v1/queries/property-history", strings.NewReader(input))
+		req.Header.Set("Authorization", "Bearer ok")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d want %d", tc.option, w.Code, tc.want)
+		}
 	}
 }

@@ -33,3 +33,26 @@ func TestRejectUnsafeReassignment(t *testing.T) {
 		t.Fatal("crossed namespace")
 	}
 }
+
+func TestReassignEquivalentInstants(t *testing.T) {
+	before := model.ObjectRef{Namespace: "P", TypeCode: "item", Key: []model.KeyPart{{Name: "id", Value: "a"}}}
+	after := model.ObjectRef{Namespace: "P", TypeCode: "item", Key: []model.KeyPart{{Name: "id", Value: "b"}}}
+	at := time.Unix(1, 0).UTC()
+	row := PropertyRecord{Fact: Fact{Subject: before, Name: "n", Source: "s", ID: "r", Revision: 1, Occurred: at, Available: at, Evidence: "original", Value: &model.Value{TypeCode: "text"}}}
+	copyRow := row
+	copyRow.Occurred = at.In(time.FixedZone("east", 8*3600))
+	copyRow.Available = copyRow.Occurred
+	correction := Reassignment{From: before, To: after, Source: "s", ID: "r", NewID: "new", Revision: 1, Available: at, Evidence: "fix"}
+	rows := []PropertyRecord{row, copyRow}
+	if visible, err := PropertyAt(before, "n", at, at, rows); err != nil || len(visible) != 1 {
+		t.Fatal(visible, err)
+	}
+	out, err := correction.Apply(rows)
+	if err != nil || len(out) != 4 || !out[2].Retracted || out[3].ID != "new" {
+		t.Fatal(out, err)
+	}
+	copyRow.Available = copyRow.Available.Add(time.Microsecond)
+	if _, err := correction.Apply([]PropertyRecord{row, copyRow}); err == nil {
+		t.Fatal("different availability accepted")
+	}
+}

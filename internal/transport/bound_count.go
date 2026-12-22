@@ -17,33 +17,33 @@ const currentCountPattern = "POST /v1/projects/{project}/definitions/{definition
 const boundCountPattern = "POST /v1/projects/{project}/publications/{publication}/counts/{dataset}"
 
 type countWindow struct {
-	Start  *int64 `json:"start_us"`
-	End    *int64 `json:"end_us"`
-	Cutoff *int64 `json:"as_of_us"`
-	Day    string `json:"day"`
-	Zone   string `json:"time_zone"`
+	Start  optionalMicros `json:"start_us"`
+	End    optionalMicros `json:"end_us"`
+	Cutoff optionalMicros `json:"as_of_us"`
+	Day    queryLabel     `json:"day"`
+	Zone   queryLabel     `json:"time_zone"`
 }
 
 func (w countWindow) resolve(project string, started time.Time) (source.AggregateQuery, error) {
 	q := source.AggregateQuery{Project: project, AsOfUS: started.UnixMicro(), QueriedAtUS: started.UnixMicro()}
-	if w.Cutoff != nil {
-		q.AsOfUS = *w.Cutoff
+	if w.Cutoff.value != nil {
+		q.AsOfUS = *w.Cutoff.value
 	}
 	if w.Day == "" {
-		if w.Zone != "" || w.Start == nil || w.End == nil || w.Cutoff == nil || *w.Start >= *w.End {
+		if w.Zone != "" || w.Start.value == nil || w.End.value == nil || w.Cutoff.value == nil || *w.Start.value >= *w.End.value {
 			return q, errors.New("invalid explicit count window")
 		}
-		q.StartUS, q.EndUS = *w.Start, *w.End
+		q.StartUS, q.EndUS = *w.Start.value, *w.End.value
 		return q, nil
 	}
-	if w.Start != nil || w.End != nil || w.Zone == "" || w.Zone == "Local" || len(w.Zone) > 128 {
+	if w.Start.value != nil || w.End.value != nil || w.Zone == "" || w.Zone == "Local" || len(w.Zone) > 128 {
 		return q, errors.New("invalid business date query")
 	}
-	zone, err := time.LoadLocation(w.Zone)
+	zone, err := time.LoadLocation(string(w.Zone))
 	if err != nil {
 		return q, err
 	}
-	period, err := queryplan.BusinessWindow(w.Day, zone, started)
+	period, err := queryplan.BusinessWindow(string(w.Day), zone, started)
 	if err != nil {
 		return q, err
 	}
@@ -54,18 +54,18 @@ func (w countWindow) resolve(project string, started time.Time) (source.Aggregat
 const currentCountDetailsPattern = currentCountPattern + "/details"
 
 type countReadRequest struct {
-	RequireComplete   *bool  `json:"require_complete"`
-	StructureAtUS     *int64 `json:"structure_at_us"`
-	AssignmentAtEvent bool   `json:"assignment_at_event"`
+	RequireComplete   queryOption[*bool] `json:"require_complete"`
+	StructureAtUS     optionalMicros     `json:"structure_at_us"`
+	AssignmentAtEvent queryOption[bool]  `json:"assignment_at_event"`
 	countWindow
-	GroupBy     string             `json:"group_by"`
-	Slice       map[string]*string `json:"slice"`
-	Module      directoryFilter    `json:"module_id"`
-	Endpoint    directoryFilter    `json:"endpoint_id"`
-	Outcome     string             `json:"outcome"`
-	MinDuration *int64             `json:"min_duration_us"`
-	Page        *int               `json:"page"`
-	PageSize    *int               `json:"page_size"`
+	GroupBy     queryLabel                      `json:"group_by"`
+	Slice       queryOption[map[string]*string] `json:"slice"`
+	Module      queryLabel                      `json:"module_id"`
+	Endpoint    queryLabel                      `json:"endpoint_id"`
+	Outcome     queryLabel                      `json:"outcome"`
+	MinDuration optionalMicros                  `json:"min_duration_us"`
+	Page        queryOption[*int]               `json:"page"`
+	PageSize    queryOption[*int]               `json:"page_size"`
 }
 
 func (d Directory) readBoundCount(w http.ResponseWriter, r *http.Request) {
@@ -81,11 +81,11 @@ func (d Directory) readBoundCount(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "choose one attribution clock with as_of_us", 400)
 		return
 	}
-	if r.Pattern != trendPattern && (input.GroupBy != "" || input.Slice != nil) {
+	if r.Pattern != trendPattern && (input.GroupBy != "" || input.Slice.value != nil) {
 		fail(w, r, "dimensions require trend", 400)
 		return
 	}
-	if input.RequireComplete != nil && (details || r.Pattern == trendPattern) {
+	if input.RequireComplete.value != nil && (details || r.Pattern == trendPattern) {
 		fail(w, r, "require_complete is only valid for count summaries", 400)
 		return
 	}
@@ -93,19 +93,19 @@ func (d Directory) readBoundCount(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "trend requires a business day", 400)
 		return
 	}
-	if target.definition != "" && input.Cutoff == nil {
+	if target.definition != "" && input.Cutoff.value == nil {
 		cutoff := started.UnixMicro()
-		input.Cutoff = &cutoff
+		input.Cutoff.value = &cutoff
 	}
 	q, err := input.resolve(target.project, started)
 	if err != nil {
 		fail(w, r, "invalid count query", 400)
 		return
 	}
-	q.StructureAtUS = input.StructureAtUS
-	q.AssignmentAtEvent = input.AssignmentAtEvent
+	q.StructureAtUS = input.StructureAtUS.value
+	q.AssignmentAtEvent = input.AssignmentAtEvent.value
 	q.Filters = input.filters()
-	q.RequireComplete = input.RequireComplete != nil && *input.RequireComplete
+	q.RequireComplete = input.RequireComplete.value != nil && *input.RequireComplete.value
 	ctx, cancel := context.WithTimeout(r.Context(), budget.Query)
 	defer cancel()
 	if d.matchDirectory(ctx, w, r, q.Filters) {
@@ -116,34 +116,34 @@ func (d Directory) readBoundCount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (i countReadRequest) validAssignment() bool {
-	if i.StructureAtUS == nil && !i.AssignmentAtEvent {
+	if i.StructureAtUS.value == nil && !i.AssignmentAtEvent.value {
 		return true
 	}
-	return i.Cutoff != nil && (i.StructureAtUS == nil || !i.AssignmentAtEvent)
+	return i.Cutoff.value != nil && (i.StructureAtUS.value == nil || !i.AssignmentAtEvent.value)
 }
 
 func (i countReadRequest) valid(details bool) bool {
-	if i.MinDuration != nil && (i.Module == "" || i.Endpoint == "" || *i.MinDuration < 0) {
+	if i.MinDuration.value != nil && (i.Module == "" || i.Endpoint == "" || *i.MinDuration.value < 0) {
 		return false
 	}
 	if i.Outcome != "" && i.Outcome != "failed" && i.Outcome != "succeeded" && i.Outcome != "unknown" {
 		return false
 	}
 	if !details {
-		return i.Page == nil && i.PageSize == nil
+		return i.Page.value == nil && i.PageSize.value == nil
 	}
-	return i.Page != nil && *i.Page >= 1 && *i.Page <= 1000000 && i.PageSize != nil && *i.PageSize >= 1 && *i.PageSize <= 200
+	return i.Page.value != nil && *i.Page.value >= 1 && *i.Page.value <= 1000000 && i.PageSize.value != nil && *i.PageSize.value >= 1 && *i.PageSize.value <= 200
 }
 
 func (i countReadRequest) filters() map[string]string {
 	filters := make(map[string]string, 4)
-	for k, v := range map[string]string{"module_id": string(i.Module), "endpoint_id": string(i.Endpoint), "outcome": i.Outcome} {
+	for k, v := range map[string]string{"module_id": string(i.Module), "endpoint_id": string(i.Endpoint), "outcome": string(i.Outcome)} {
 		if v != "" {
 			filters[k] = v
 		}
 	}
-	if i.MinDuration != nil {
-		filters["min_duration_us"] = strconv.FormatInt(*i.MinDuration, 10)
+	if i.MinDuration.value != nil {
+		filters["min_duration_us"] = strconv.FormatInt(*i.MinDuration.value, 10)
 	}
 	return filters
 }
@@ -151,7 +151,7 @@ func (i countReadRequest) filters() map[string]string {
 func (d Directory) count(ctx context.Context, w http.ResponseWriter, r *http.Request, pub string, q source.AggregateQuery, input countReadRequest) {
 	dataset := r.PathValue("dataset")
 	binding, err := d.Bindings.ReadDatasetBinding(ctx, q.Project, pub, dataset)
-	if bindingFailure(w, r, err) {
+	if queryBindingFailure(ctx, w, r, err) {
 		return
 	}
 	if binding.Adapter != "postgres" {
@@ -163,13 +163,13 @@ func (d Directory) count(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	if r.Pattern == trendPattern {
-		zone, _ := time.LoadLocation(input.Zone)
-		deliverTrend(ctx, w, r, reader, q, trendContext{pub, zone, input.GroupBy, input.Slice})
+		zone, _ := time.LoadLocation(string(input.Zone))
+		deliverTrend(ctx, w, r, reader, q, trendContext{pub, zone, string(input.GroupBy), input.Slice.value})
 		return
 	}
 	details, hasDetails := reader.(source.StatisticsDetailReader)
-	if input.Page != nil {
-		readStatisticsDetails(ctx, w, r, details, detailRead{publication: pub, dataset: dataset, query: q, page: *input.Page, size: *input.PageSize})
+	if input.Page.value != nil {
+		readStatisticsDetails(ctx, w, r, details, detailRead{publication: pub, dataset: dataset, query: q, page: *input.Page.value, size: *input.PageSize.value})
 		return
 	}
 	page, err := reader.Aggregate(ctx, q)

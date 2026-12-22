@@ -19,6 +19,7 @@ const maxResponseBytes = 2 << 20
 
 // Reader reads one page from one operator-configured index.
 type Reader struct {
+	registration               registeredResource
 	dedicated                  bool
 	projectField, projectValue string
 	endpoint                   string

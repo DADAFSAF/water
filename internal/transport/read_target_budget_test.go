@@ -72,13 +72,73 @@ func TestDefinitionReadPublicationFailures(t *testing.T) {
 
 func requestDefinitionRead(t *testing.T, d Directory, path, body string) (*httptest.ResponseRecorder, time.Duration) {
 	t.Helper()
+	return requestProjectRead(t, d, "definitions/"+declarationID+path, body)
+}
+
+func requestProjectRead(t *testing.T, d Directory, path, body string) (*httptest.ResponseRecorder, time.Duration) {
+	t.Helper()
 	const token = "test-definition-read-token-000001"
 	h := d.Routes(nil, nil, []Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)
-	r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/definitions/"+declarationID+path, strings.NewReader(body))
+	r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/"+path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Accept", "application/json")
 	out := httptest.NewRecorder()
 	start := time.Now()
 	h.ServeHTTP(out, r)
 	return out, time.Since(start)
+}
+
+func TestReadRejectsNullClocksBeforePublicationLookup(t *testing.T) {
+	reg, err := httpobs.NewRegistry(`[{"scope":"P","service":"unused","contract":"v1","url":"http://127.0.0.1:1/events"}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Directory{Bindings: activePublicationFailure{failure: catalog.ErrNoActivePublication}, ObservationSources: reg, CountSources: &pg.CountRegistry{}}
+	for _, tc := range []struct{ path, body string }{
+		{"/counts/events", `{"start_us":0,"end_us":10,"day":null}`},
+		{"/counts/events/details", `{"start_us":0,"end_us":10,"time_zone":"","page":1,"page_size":10}`},
+		{"/observations/events", `{"object_id":"x","start_us":0,"end_us":10,"cursor":null}`},
+		{"/observations/events", `{"object_id":"x","start_us":0,"end_us":10,"limit":null}`},
+		{"/observations/events", `{"object_id":"x","start_us":0,"end_us":10,"page_size":null}`},
+		{"/observations/events", `{"object_id":"x","start_us":0,"end_us":10,"time_zone":null}`},
+		{"/observations/events", `{"object_id":"x","start_us":0,"end_us":10,"day":""}`},
+		{"/elapsed", `{"object_id":"x","start_us":0,"end_us":10,"as_of_us":null}`},
+		{"/observations/events", `{"object_id":"x","day":"today","time_zone":"UTC","as_of_us":null}`},
+		{"/counts/events", `{"start_us":0,"end_us":10,"structure_at_us":null}`},
+		{"/counts/events/details", `{"start_us":0,"end_us":10,"page":1,"page_size":10,"as_of_us":null}`},
+		{"/counts/events/trend", `{"day":"today","time_zone":"UTC","start_us":null}`},
+		{"/sql-results/events", `{"start_us":0,"end_us":10,"page":1,"page_size":10,"as_of_us":null}`},
+	} {
+		out, _ := requestDefinitionRead(t, d, tc.path, tc.body)
+		if out.Code != 400 {
+			t.Errorf("%s: expected 400, got %d", tc.path, out.Code)
+		}
+	}
+}
+
+func TestCountOptionsBeforePublicationLookup(t *testing.T) {
+	d := Directory{Bindings: activePublicationFailure{failure: catalog.ErrNoActivePublication}, CountSources: &pg.CountRegistry{}}
+	const window = `{"day":"today","time_zone":"UTC",`
+	for _, tc := range []struct {
+		suffix, options string
+		want            int
+	}{
+		{"", `"outcome":null`, 400},
+		{"", `"outcome":""`, 400},
+		{"", `"min_duration_us":null`, 400},
+		{"", `"require_complete":null`, 400},
+		{"", `"page":null`, 400},
+		{"/details", `"page":1,"page_size":10,"assignment_at_event":null`, 400},
+		{"/details", `"page":1,"page_size":10,"outcome":null`, 400},
+		{"/trend", `"group_by":null`, 400},
+		{"/trend", `"group_by":""`, 400},
+		{"/trend", `"slice":null`, 400},
+		{"/trend", `"slice":{"channel":null},"assignment_at_event":false`, 404},
+		{"", `"require_complete":false,"outcome":"unknown"`, 404},
+	} {
+		out, _ := requestDefinitionRead(t, d, "/counts/events"+tc.suffix, window+tc.options+"}")
+		if out.Code != tc.want {
+			t.Errorf("%s %s: expected %d, got %d: %s", tc.suffix, tc.options, tc.want, out.Code, out.Body)
+		}
+	}
 }

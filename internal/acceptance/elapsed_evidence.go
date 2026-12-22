@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -11,8 +12,9 @@ type evidencePage struct {
 	Existence string `json:"existence"`
 	Next      string `json:"next_cursor"`
 	Coverage  struct {
-		Complete *bool  `json:"complete"`
-		Reason   string `json:"reason"`
+		MissingPartitions []string `json:"missing_partitions"`
+		Complete          *bool    `json:"complete"`
+		Reason            string   `json:"reason"`
 	} `json:"coverage"`
 	Items []evidenceRow `json:"items"`
 }
@@ -40,33 +42,31 @@ func compareSide(got elapsedSide, want ExpectedSide, q ElapsedQuery) error {
 		return err
 	}
 	if got.Page == nil && readFailure(want.Reason) {
-		return got.checkFailedRead()
+		return got.checkFailedRead(0)
 	}
-	if got.Binding == "" || got.Digest == "" || got.Page == nil {
-		return errors.New("missing provenance or observation page")
-	}
-	if err := got.Page.validate(q, want.Record); err != nil {
+	pages, err := got.validateEvidence(q, want.Record)
+	if err != nil {
 		return err
 	}
 	if readFailure(want.Reason) {
-		return got.checkFailedRead()
+		return got.checkFailedRead(pages)
 	}
 	return got.Page.checkResult(want, *q.AsOf)
 }
 
-func (p evidencePage) validate(q ElapsedQuery, expected *ExpectedRecord) error {
-	if p.Object != q.Object || p.Items == nil || p.Coverage.Complete == nil ||
-		(!*p.Coverage.Complete && strings.TrimSpace(p.Coverage.Reason) == "") {
-		return errors.New("missing observation scope or coverage")
+func (got elapsedSide) validateEvidence(q ElapsedQuery, expected *ExpectedRecord) (int, error) {
+	if got.Binding == "" || got.Digest == "" || got.Page == nil {
+		return 0, errors.New("missing provenance or observation page")
 	}
-	switch p.Existence {
-	case "present", "unknown":
-	case "absent":
-		if len(p.Items) != 0 || p.Next != "" || !*p.Coverage.Complete {
-			return errors.New("contradictory absence claim")
-		}
-	default:
-		return errors.New("missing or invalid existence declaration")
+	if err := got.Page.validate(q, expected); err != nil {
+		return 0, err
+	}
+	return got.acceptedPages()
+}
+
+func (p evidencePage) validate(q ElapsedQuery, expected *ExpectedRecord) error {
+	if err := p.validateEnvelope(q.Object); err != nil {
+		return err
 	}
 	for _, r := range p.Items {
 		if r.Object != q.Object || strings.TrimSpace(r.ID) == "" || r.Revision < 1 || r.Occurred == nil || r.Available == nil ||
@@ -144,18 +144,64 @@ func auditMembers(rows []evidenceRow, cutoff int64) (*ExpectedRecord, string) {
 	}
 }
 
-func (got elapsedSide) checkFailedRead() error {
+// Older single-page evidence may omit pages_read. Follow-up reads must
+// identify the snapshot and cannot start from incomplete coverage.
+func (got elapsedSide) acceptedPages() (int, error) {
+	n := 1
+	if got.Pages != nil {
+		n = 0
+		if json.Unmarshal(got.Pages, &n) != nil || n < 1 || n > 3 {
+			return 0, errors.New("invalid accepted page count")
+		}
+	}
+	p := got.Page
+	if len(p.Items) > 200*n || len(p.Snapshot) > 512 || strings.TrimSpace(p.Snapshot) != p.Snapshot || len(p.Next) > 4096 {
+		return 0, errors.New("observation page exceeds limits or has an invalid snapshot")
+	}
+	if n > 1 && (p.Snapshot == "" || !*p.Coverage.Complete || p.Existence == "absent") {
+		return 0, errors.New("invalid multi-page evidence")
+	}
+	if got.Reason == "additional_pages" && p.Snapshot != "" && *p.Coverage.Complete && n < 3 {
+		return 0, errors.New("elapsed read stopped before the page limit")
+	}
+	return n, nil
+}
+
+func (got elapsedSide) checkFailedRead(pages int) error {
 	if got.Page == nil {
-		if got.Pages != 0 || got.Reason == "page_snapshot_changed" {
+		if got.Pages != nil || got.Reason == "page_snapshot_changed" {
 			return errors.New("missing accepted observation page")
 		}
 		return nil
 	}
-	if got.Reason == "source_failed" || got.Reason == "page_snapshot_changed" {
-		if got.Pages < 1 || got.Pages > 2 || strings.TrimSpace(got.Page.Snapshot) == "" ||
+	switch got.Reason {
+	case "binding_unavailable", "source_unconfigured":
+		return errors.New("unresolved source cannot provide an observation page")
+	case "source_failed", "page_snapshot_changed", "source_timeout":
+		if got.Pages == nil || pages > 2 || strings.TrimSpace(got.Page.Snapshot) == "" ||
 			strings.TrimSpace(got.Page.Next) == "" || !*got.Page.Coverage.Complete || got.Page.Existence == "absent" {
 			return errors.New("invalid accepted evidence before follow-up page failure")
 		}
+	}
+	return nil
+}
+
+func (p evidencePage) validateEnvelope(object string) error {
+	if p.Object != object || p.Items == nil || p.Coverage.Complete == nil ||
+		(!*p.Coverage.Complete && strings.TrimSpace(p.Coverage.Reason) == "") {
+		return errors.New("missing observation scope or coverage")
+	}
+	if *p.Coverage.Complete && len(p.Coverage.MissingPartitions) > 0 {
+		return errors.New("inconsistent observation partition coverage")
+	}
+	switch p.Existence {
+	case "present", "unknown":
+	case "absent":
+		if len(p.Items) != 0 || p.Next != "" || !*p.Coverage.Complete {
+			return errors.New("contradictory absence claim")
+		}
+	default:
+		return errors.New("missing or invalid existence declaration")
 	}
 	return nil
 }

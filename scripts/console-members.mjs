@@ -84,6 +84,13 @@ export async function checkMembers(page, url, expect, cli, http) {
   const result = await check(unknown, null, ["A", "B"]);
   assert.equal(result.expected, null);
   await expect(panel).toContainText("关系覆盖未知");
+  const unknownMissing = { ...missing, relations_complete: false };
+  await field.fill(JSON.stringify(unknownMissing));
+  const incomplete = await check(unknownMissing, null, ["A", "B"]);
+  assert.equal(incomplete.expected, null);
+  assert.deepEqual(incomplete.gaps, { missing_sample: 1 });
+  await expect(panel).toContainText("关系覆盖未知");
+  await expect(panel).toContainText("缺少取值 1 项");
   const duplicate = {
     ...fixture,
     samples: [...fixture.samples, fixture.samples[0]],

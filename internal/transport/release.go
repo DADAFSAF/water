@@ -41,7 +41,7 @@ func (d Directory) validateDataset(scope string, b catalog.DatasetBinding) error
 	if b.Adapter != "postgres" || d.CountSources == nil {
 		return catalog.ErrInvalidBinding
 	}
-	if b.Query != nil {
+	if b.HasTemplates() {
 		if err := d.CountSources.ValidateTemplates(catalog.BoundDraft{Scope: scope, Datasets: []catalog.DatasetBinding{b}}); err != nil {
 			return err
 		}

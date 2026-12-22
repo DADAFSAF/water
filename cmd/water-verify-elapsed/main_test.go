@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const publication = "04646209-0359-470e-bc1c-089ba36734ee"
@@ -64,7 +65,7 @@ func TestVerifyPublishedSource(t *testing.T) {
 				_, _ = io.WriteString(w, strings.Replace(publishedResult, tc.from, tc.to, 1))
 			}))
 			defer srv.Close()
-			err := run(srv.URL, "P", publication, file)
+			err := run(srv.URL, "P", publication, file, 1, time.Second)
 			if calls.Load() != 1 || (tc.reason == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("requests=%d expected difference=%q got=%v", calls.Load(), tc.reason, err)
 			}
@@ -90,9 +91,39 @@ func TestSourceManifestRejectedBeforeRead(t *testing.T) {
 		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		err := run(srv.URL, "P", publication, file)
+		err := run(srv.URL, "P", publication, file, 1, time.Second)
 		if err == nil || !strings.Contains(err.Error(), "invalid acceptance case") || calls.Load() != 0 {
 			t.Fatalf("invalid %q: calls=%d error=%v", tc.value, calls.Load(), err)
 		}
+	}
+}
+
+func TestReplayPublishedEvidence(t *testing.T) {
+	t.Setenv("WATER_TOKEN", strings.Repeat("q", 32))
+	file := filepath.Join(t.TempDir(), "expected.json")
+	if err := os.WriteFile(file, []byte(pinnedCase), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		result := publishedResult
+		if calls.Add(1) == 3 {
+			result = strings.Replace(result, "aaaaaaaa", "bbbbbbbb", 1)
+		}
+		_, _ = io.WriteString(w, result)
+	}))
+	defer srv.Close()
+	for _, bad := range []struct {
+		rounds int
+		pause  time.Duration
+	}{{0, time.Second}, {1001, time.Second}, {2, 0}, {2, 2 * time.Minute}} {
+		if err := run(srv.URL, "P", publication, file, bad.rounds, bad.pause); err == nil || calls.Load() != 0 {
+			t.Fatal("invalid replay contacted server")
+		}
+	}
+	start := time.Now()
+	err := run(srv.URL, "P", publication, file, 5, 100*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "binding digest") || !strings.Contains(err.Error(), "round 3") || calls.Load() != 3 || time.Since(start) < 200*time.Millisecond {
+		t.Fatalf("expected paced stop on third response, calls=%d err=%v", calls.Load(), err)
 	}
 }

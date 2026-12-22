@@ -90,3 +90,56 @@ func TestAsyncHeaders(t *testing.T) {
 		t.Fatal("duplicate key")
 	}
 }
+
+func TestEvolutionInvalidEvidenceDoesNotReserveKey(t *testing.T) {
+	clients := []Client{{Name: "owner", Scope: "demo", Token: strings.Repeat("x", 32), Evolution: true}}
+	runs, err := task.NewRunner(task.Limits{Workers: 1, Entries: 1, PayloadBytes: 1 << 16, Retention: time.Minute}, RunAccess(nil, clients, nil), yi.ApplyContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runs.Close()
+	h := RunRoutes(missing{t}, nil, clients, yi.ApplyContext, nil, runs)
+	raw, err := os.ReadFile("../../testdata/lifecycle/evolution.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(body string, async bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/v1/tasks/evolution", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+clients[0].Token)
+		if async {
+			req.Header.Set("Prefer", "respond-async")
+			req.Header.Set("Idempotency-Key", "corrected")
+		}
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		return out
+	}
+	withFields := func(fields string) string {
+		return strings.Replace(string(raw), `"id":"return"`, fields+`,"id":"return"`, 1)
+	}
+	for _, body := range []string{
+		withFields(`"retracted":null`),
+		withFields(`"order_scope":null,"position":null`),
+		withFields(`"position":null`),
+		withFields(`"order_scope":""`),
+		withFields(`"order_scope":"source"`),
+		withFields(`"position":0`),
+		strings.Replace(string(raw), `"initial_state": "A"`, `"initial_state": null`, 1),
+	} {
+		for _, async := range []bool{false, true} {
+			out := send(body, async)
+			if out.Code != 400 || out.Header().Get("Location") != "" {
+				t.Errorf("invalid evidence async=%t: status=%d receipt=%q", async, out.Code, out.Header().Get("Location"))
+			}
+		}
+	}
+	valid := withFields(`"retracted":false,"order_scope":"source","position":0`)
+	if out := send(valid, false); out.Code != 200 || !strings.Contains(out.Body.String(), `"position":0`) {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	first := send(valid, true)
+	retry := send(valid, true)
+	if first.Code != 202 || retry.Code != 202 || first.Header().Get("Location") == "" || first.Header().Get("Location") != retry.Header().Get("Location") {
+		t.Fatalf("valid request did not reuse its receipt: %d %d", first.Code, retry.Code)
+	}
+}

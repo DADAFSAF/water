@@ -112,13 +112,11 @@ func (s Store) switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, 
 	if err != nil {
 		return "", err
 	}
-	if c.RollbackTo == "" && raw.Bindings != nil {
-		if s.ValidateSources != nil {
-			if err := s.ValidateSources(*raw.Bindings); err != nil {
-				return "", err
-			}
-		}
-		if err := s.validateTemplatePublication(*raw.Bindings); err != nil {
+	if c.RollbackTo != "" {
+		return s.rollbackVersion(ctx, tx, c, projectOnly)
+	}
+	if raw.Bindings != nil {
+		if err := s.validatePublication(*raw.Bindings); err != nil {
 			return "", err
 		}
 	}
@@ -126,12 +124,21 @@ func (s Store) switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, 
 	if err != nil {
 		return "", err
 	}
-	if c.RollbackTo == "" && raw.Bindings != nil {
+	if raw.Bindings != nil {
 		if err := publishBindings(ctx, tx, version, *raw.Bindings); err != nil {
 			return "", err
 		}
 	}
 	return activate(ctx, tx, c, version)
+}
+
+func (s Store) validatePublication(bindings catalog.BoundDraft) error {
+	if s.ValidateSources != nil {
+		if err := s.ValidateSources(bindings); err != nil {
+			return err
+		}
+	}
+	return s.validateTemplatePublication(bindings)
 }
 
 func lockDraft(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bool) (draft, error) {
@@ -164,11 +171,6 @@ func lockDraft(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bo
 
 func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw draft) (string, error) {
 	var version string
-	if c.RollbackTo != "" {
-		err := tx.QueryRowContext(ctx, "SELECT version_id FROM publications WHERE definition_id=$1 AND scope_ref=$2 AND version_id=$3 AND effective_to IS NOT NULL LIMIT 1", c.Definition, c.Scope, c.RollbackTo).Scan(&version)
-
-		return version, err
-	}
 	rev := c.Revision
 	d, err := semantic.Parse([]byte(raw.YAML))
 	if err != nil {
@@ -219,7 +221,7 @@ func activate(ctx context.Context, tx *sql.Tx, c catalog.Change, version string)
 	if e != nil {
 		return "", e
 	}
-	_, e = tx.ExecContext(ctx, "INSERT INTO audit_events(actor_ref,action,target_kind,target_ref,request_id,outcome,detail) VALUES($1,$2,'publication',$3,$4,'ok',jsonb_build_object('version',$5::text,'sql_templates',COALESCE((SELECT jsonb_agg(jsonb_build_object('dataset',dataset_code,'digest',digest) ORDER BY dataset_code) FROM bindings WHERE version_id=($5::text)::uuid AND scope_ref=$6 AND mapping ? 'query_template'),'[]'::jsonb)))", c.Actor, action, pub, c.RequestID, version, c.Scope)
+	_, e = tx.ExecContext(ctx, "INSERT INTO audit_events(actor_ref,action,target_kind,target_ref,request_id,outcome,detail) VALUES($1,$2,'publication',$3,$4,'ok',jsonb_build_object('version',$5::text,'sql_templates',COALESCE((SELECT jsonb_agg(jsonb_build_object('dataset',dataset_code,'digest',digest) ORDER BY dataset_code) FROM bindings WHERE version_id=($5::text)::uuid AND scope_ref=$6 AND (mapping ? 'query_template' OR mapping ? 'query_templates')),'[]'::jsonb)))", c.Actor, action, pub, c.RequestID, version, c.Scope)
 	if e != nil {
 		return "", e
 	}
@@ -241,7 +243,7 @@ func (s Store) Read(ctx context.Context, scope, pub string) (semantic.Definition
 
 func (s Store) validateTemplatePublication(d catalog.BoundDraft) error {
 	for _, b := range d.Datasets {
-		if b.Query == nil {
+		if !b.HasTemplates() {
 			continue
 		}
 		if s.ValidateTemplates == nil {

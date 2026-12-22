@@ -33,6 +33,12 @@ func TestElapsedAcceptanceRejectsChangedEvidence(t *testing.T) {
 		fail      bool
 	}{
 		{"match", response, false},
+		{"zero pages", strings.Replace(response, `"page":`, `"pages_read":0,"page":`, 1), true},
+		{"null pages", strings.Replace(response, `"page":`, `"pages_read":null,"page":`, 1), true},
+		{"too many pages", strings.Replace(response, `"page":{`, `"pages_read":4,"page":{"snapshot_ref":"s",`, 1), true},
+		{"missing snapshot", strings.Replace(response, `"page":`, `"pages_read":2,"page":`, 1), true},
+		{"same snapshot", strings.Replace(response, `"page":{`, `"pages_read":3,"page":{"snapshot_ref":"s",`, 1), false},
+		{"missing partition", strings.Replace(response, `"complete":true`, `"complete":true,"missing_partitions":["p"]`, 1), true},
 		{"missing display", strings.Replace(response, `,"elapsed_value":"7"`, "", 1), true},
 		{"incorrect scale", strings.Replace(response, `"elapsed_unit":"us"`, `"elapsed_unit":"ms"`, 1), true},
 		{"incorrect decimal", strings.Replace(response, `"elapsed_value":"7"`, `"elapsed_value":"8"`, 1), true},

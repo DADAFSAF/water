@@ -1,10 +1,10 @@
 package transport
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/DADAFSAF/water/internal/core/model"
@@ -37,6 +37,28 @@ type propertyRow struct {
 	Change    bool    `json:"change,omitempty"`
 }
 
+// UnmarshalJSON distinguishes an explicit null observation from missing or
+// malformed fields. In particular a null withdrawal flag cannot assert a value.
+func (row *propertyRow) UnmarshalJSON(data []byte) error {
+	type fields propertyRow
+	var wire struct {
+		fields
+		Text      queryOption[*string] `json:"text"`
+		Null      queryOption[bool]    `json:"null"`
+		Retracted queryOption[bool]    `json:"retracted"`
+		Change    queryOption[bool]    `json:"change"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return err
+	}
+	*row = propertyRow(wire.fields)
+	row.Text, row.Null = wire.Text.value, wire.Null.value
+	row.Retracted, row.Change = wire.Retracted.value, wire.Change.value
+	return nil
+}
+
 type propertyOutput struct {
 	propertyInput
 	Origin        string   `json:"origin"`
@@ -49,13 +71,42 @@ type propertyOutput struct {
 	Evidence      []string `json:"state_evidence"`
 }
 
+// Keep omitted declaration options distinct from explicit JSON nulls.
+// In particular, a null Identifier must not enable numeric comparison.
+type propertyRequest struct {
+	propertyInput
+	Authority queryLabel `json:"authority"`
+	Property  struct {
+		Name       string
+		Mutability queryOption[model.Mutability]
+		Type       struct {
+			Code       string
+			Kind       model.Kind
+			Identifier queryOption[bool]
+			Unit       queryOption[string]
+		}
+	} `json:"property"`
+}
+
+func (r *propertyRequest) input() propertyInput {
+	q := r.propertyInput
+	t := r.Property.Type
+	q.Authority = string(r.Authority)
+	q.Property = semantic.Property{
+		Name: r.Property.Name, Mutability: r.Property.Mutability.value,
+		Type: model.Scalar{Code: t.Code, Kind: t.Kind, Identifier: t.Identifier.value, Unit: t.Unit.value},
+	}
+	return q
+}
+
 func readProperty(w http.ResponseWriter, r *http.Request) {
-	var q propertyInput
-	if !decode(w, r, &q) || !memberTime(q.At) || !memberTime(q.AsOf) || q.Records == nil || len(q.Records) > 5000 {
+	var req propertyRequest
+	if !decode(w, r, &req) || !memberTime(req.At) || !memberTime(req.AsOf) || req.Records == nil || len(req.Records) > 5000 ||
+		(req.Authority != "" && !memberText(string(req.Authority))) {
 		fail(w, r, "invalid property request", 400)
 		return
 	}
-	out, err := q.inspect()
+	out, err := req.input().inspect()
 	if err != nil {
 		fail(w, r, "invalid property history", 422)
 		return
@@ -130,9 +181,9 @@ func (q propertyInput) inspect() (propertyOutput, error) {
 		}
 		q.Records = append(q.Records, item)
 		fact := row.Fact
-		if !item.Null && !q.Property.Type.Identifier {
+		if !item.Null {
 			value := *fact.Value
-			value.Text = canonicalText(q.Property.Type, value.Text)
+			value.Text = q.Property.Type.ComparisonText(value.Text)
 			fact.Value = &value
 		}
 		facts = append(facts, fact)
@@ -161,27 +212,4 @@ func (q propertyInput) inspect() (propertyOutput, error) {
 		}
 	}
 	return out, nil
-}
-
-// Keep source text in evidence. Compare numbers at the common declared unit.
-func canonicalText(s model.Scalar, text string) string {
-	switch s.Kind {
-	case model.Instant, model.Integer:
-		n, _ := strconv.ParseInt(text, 10, 64)
-		return strconv.FormatInt(n, 10)
-	case model.Decimal, model.Duration:
-		whole, fraction, _ := strings.Cut(strings.TrimLeft(text, "+-"), ".")
-		whole = strings.TrimLeft(whole, "0")
-		if whole == "" {
-			whole = "0"
-		}
-		if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
-			whole += "." + fraction
-		}
-		if strings.HasPrefix(text, "-") && whole != "0" {
-			return "-" + whole
-		}
-		return whole
-	}
-	return text
 }

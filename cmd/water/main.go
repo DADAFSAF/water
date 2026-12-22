@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 
@@ -89,7 +90,7 @@ func dispatch(op operation, req *http.Request, in io.Reader, out, diagnostic io.
 			return err
 		}
 	}
-	return send(req, out, diagnostic)
+	return send(op, req, out, diagnostic)
 }
 
 func attachJSON(req *http.Request, in io.Reader) error {
@@ -104,7 +105,7 @@ func attachJSON(req *http.Request, in io.Reader) error {
 	return nil
 }
 
-func send(req *http.Request, out, diagnostic io.Writer) error {
+func send(op operation, req *http.Request, out, diagnostic io.Writer) error {
 	client := http.Client{Timeout: budget.Client, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
@@ -124,6 +125,13 @@ func send(req *http.Request, out, diagnostic io.Writer) error {
 	if req.Header.Get("Prefer") == "respond-async" {
 		return writeRunReceipt(out, res)
 	}
+	if strings.HasPrefix(op.path, "/v1/runs/") {
+		id := req.URL.Path
+		if req.Method == http.MethodPost {
+			id = strings.TrimSuffix(req.URL.Path, "/cancel")
+		}
+		return writeRunStatus(out, res, path.Base(id))
+	}
 	_, err = io.Copy(out, res.Body)
 	return err
 }
@@ -140,8 +148,9 @@ func writeRunReceipt(out io.Writer, res *http.Response) error {
 	if err != nil {
 		return fmt.Errorf("read run receipt: %w", err)
 	}
-	var receipt map[string]string
-	if len(data) > limit || json.Unmarshal(data, &receipt) != nil || len(receipt) != 1 || !runID.MatchString(receipt["run_id"]) {
+	receipt := runFields(data)
+	var id string
+	if len(data) > limit || len(receipt) != 1 || json.Unmarshal(receipt["run_id"], &id) != nil || !runID.MatchString(id) {
 		return errors.New("invalid Water run receipt")
 	}
 	_, err = out.Write(data)

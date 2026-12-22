@@ -1,5 +1,5 @@
-param([switch]$Rolling, [switch]$RollingBurst, [switch]$ConsoleSmoke, [switch]$ElasticSmoke, [switch]$OrderExport)
-if (@($Rolling, $RollingBurst, $ConsoleSmoke, $ElasticSmoke, $OrderExport).Where({ $_ }).Count -gt 1) {
+param([switch]$Rolling, [switch]$RollingBurst, [switch]$ConsoleSmoke, [switch]$ElasticSmoke, [switch]$OrderExport, [switch]$StreamSmoke)
+if (@($Rolling, $RollingBurst, $ConsoleSmoke, $ElasticSmoke, $OrderExport, $StreamSmoke).Where({ $_ }).Count -gt 1) {
     throw 'Choose one optional test suite at a time'
 }
 $ErrorActionPreference = 'Stop'
@@ -44,8 +44,10 @@ try {
     createdb -h 127.0.0.1 -p $port -U water_admin water_test
     if ($LASTEXITCODE) { throw 'createdb failed' }
     $env:WATER_TEST_DSN = "host=127.0.0.1 port=$port user=water_admin dbname=water_test sslmode=disable"
-    if ($OrderExport) {
-        go test '-tags=integration,order_export' -count=1 -v -run '^TestOrderExport$' ./tests/integration/...
+    if ($StreamSmoke) {
+        go test '-tags=integration,stream_smoke' -count=1 -timeout=9m -v -run '^TestPayment(Stream|Recovery|Failover)$' ./tests/integration/...
+    } elseif ($OrderExport) {
+        go test '-tags=integration,order_export' -timeout=70m -count=1 -v -run '^TestOrderExport$' ./tests/integration/...
     } elseif ($ElasticSmoke) {
         go test '-tags=integration,elastic_smoke' -count=1 -v -run '^TestLiveElasticsearch$' ./tests/integration/...
     } elseif ($ConsoleSmoke) {

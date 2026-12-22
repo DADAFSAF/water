@@ -36,13 +36,16 @@ func (c historyConfig) readSnapshot(ctx context.Context, db SnapshotDB, keys []s
 }
 
 func (c historyConfig) readTrackCoverage(ctx context.Context, tx *sql.Tx, keys []string, in task.Request, args []any) (*task.TrackCoverage, error) {
-	where := []string{quote(c.Binding.Project) + "=$1", "available_at_us <= $2"}
+	where := []string{quote(c.Binding.Project) + "=$1", "(available_at_us <= $2 OR available_at_us IS NULL)"}
 	for i, key := range keys {
 		where = append(where, fmt.Sprintf("%s=$%d", quote(c.Keys[key]), i+3))
 	}
 	where = append(where, fmt.Sprintf("window_start_us=$%d AND window_end_us=$%d", len(args)+1, len(args)+2))
-	statement := "SELECT initial_state,complete,evidence_ref FROM " + quote(c.Binding.Schema) + "." + quote(c.CoverageRelation) + " WHERE " +
-		strings.Join(where, " AND ") + " ORDER BY available_at_us DESC FETCH FIRST 1 ROW WITH TIES"
+	// A missing clock cannot be ordered against any known witness. Keep it
+	// ahead of dated rows, and read at most two rows to detect a tied latest.
+	latest := "SELECT initial_state,complete,evidence_ref,available_at_us IS NOT NULL AS dated FROM " + quote(c.Binding.Schema) + "." + quote(c.CoverageRelation) + " WHERE " +
+		strings.Join(where, " AND ") + " ORDER BY available_at_us DESC NULLS FIRST FETCH FIRST 1 ROW WITH TIES"
+	statement := "SELECT initial_state,complete,evidence_ref,dated FROM (" + latest + ") AS witnesses LIMIT 2"
 	rows, err := tx.QueryContext(ctx, statement, append(args, *in.Start, *in.End)...)
 	if err != nil {
 		return nil, err
@@ -53,10 +56,11 @@ func (c historyConfig) readTrackCoverage(ctx context.Context, tx *sql.Tx, keys [
 	}
 	var initial, evidence sql.NullString
 	var complete sql.NullBool
-	if err := rows.Scan(&initial, &complete, &evidence); err != nil {
+	var dated bool
+	if err := rows.Scan(&initial, &complete, &evidence, &dated); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(evidence.String) == "" || !complete.Valid || strings.TrimSpace(initial.String) == "" || rows.Next() {
+	if !dated || strings.TrimSpace(evidence.String) == "" || !complete.Valid || strings.TrimSpace(initial.String) == "" || rows.Next() {
 		return nil, task.ErrInvalidTrackCoverage
 	}
 	return &task.TrackCoverage{Initial: initial.String, Complete: complete.Bool, Evidence: evidence.String}, rows.Err()

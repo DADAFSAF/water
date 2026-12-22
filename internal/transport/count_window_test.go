@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -31,8 +32,27 @@ func TestCountWindowAcrossMidnight(t *testing.T) {
 	if err != nil || relative.StartUS != fixed.StartUS || relative.EndUS != fixed.EndUS {
 		t.Fatal(relative, err)
 	}
-	q.Start = &before.StartUS
+	q.Start.value = &before.StartUS
 	if _, err = q.resolve("P", midnight); err == nil {
 		t.Fatal("accepted both relative day and absolute bounds")
+	}
+}
+
+func TestObservationCutoffDefaultAndEpoch(t *testing.T) {
+	started := time.UnixMicro(45)
+	for _, tc := range []struct {
+		body string
+		want int64
+	}{
+		{`{"object_id":"X","start_us":-1,"end_us":10}`, 45},
+		{`{"object_id":"X","start_us":-1,"end_us":10,"as_of_us":0}`, 0},
+	} {
+		var input observationPageRequest
+		if err := json.Unmarshal([]byte(tc.body), &input); err != nil {
+			t.Fatal(err)
+		}
+		if !input.resolve(readTarget{definition: declarationID}, started) || input.query().AsOfUS != tc.want {
+			t.Fatalf("wrong visibility cutoff for %s, expected %d", tc.body, tc.want)
+		}
 	}
 }

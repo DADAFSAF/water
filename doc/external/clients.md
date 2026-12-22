@@ -45,7 +45,7 @@ Get-Content -Raw testdata/lifecycle/request.json | go run ./cmd/water query --mo
 Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cmd/water query --mode member-sum
 ```
 
-有请求体的操作从标准输入读取一份最多 1 MiB 的 UTF-8 JSON。成功时标准输出保留服务端 JSON。HTTP 状态与 `X-Request-ID` 写入标准错误，失败时退出非零。业务请求设置 `Accept: application/json`，处理器拒绝请求时返回 `code`、`message` 和 `status`。发布请求体的 `request_id` 由调用方提供，用于业务幂等，与每次请求的追踪 ID 独立。
+有请求体的操作从标准输入读取一份最多 1 MiB 的 UTF-8 JSON。成功时标准输出保留服务端 JSON。HTTP 状态与 `X-Request-ID` 写入标准错误，失败时退出非零。业务请求设置 `Accept: application/json`，处理器拒绝请求时返回 `code`、`message` 和 `status`。发布和回退请求体的 `request_id` 由调用方提供，用于关联审计记录，与每次请求的追踪 ID 独立。响应丢失时先核对发布历史，重复提交可能因预期发布 ID 已变化而返回 409。
 
 - `catalog PROJECT [BEFORE] [--limit N]` 列出耗时发布，每次读取一页。默认 30 条，页长可选 1 至 100。下一页使用上页的 `next_before`，缺少该字段时停止。项目查询需匹配 scope 并具备 queries。配置管理需 directory，试算需两者同时开启。
 - `model show PROJECT CODE` 读取草稿，`model import PROJECT CODE` 提交保存请求，`model preview PROJECT CODE` 提交耗时试算请求，`model publish PROJECT DEFINITION_ID` 提交含修订号和幂等键的发布请求。输入模型见 [OpenAPI](openapi.json)。
@@ -55,6 +55,7 @@ Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cm
 - 使用 `query --mode snapshot PROJECT PUBLICATION DATASET` 回看时可提交 `{"object_id":"X","at_us":36000000000,"as_of_us":36300000000}`。省略两个时间字段读取最新可见状态，不能使用 `null` 代替省略。详情与原始观测对账时沿用响应的可知截止，核对同一发布、数据集、绑定编号和摘要。参见[对象快照](README.md#对象快照)。
 - `analyze PROJECT DEFINITION_ID DATASET` 提交[业务日趋势请求](README.md#按业务日对比请求数)。
 - `run start KEY` 提交演化任务并指定异步模式。CLI 只接受 HTTP 202 和仅含 `run_id` 的 JSON 回执。与工作台一致，编号为 1 至 128 个英文字母、数字、下划线或连字符。CLI 最多接受 4 KiB 的回执。遇到同步 200 或无效回执时以非零状态退出，标准输出为空，不自动重发。重试同一请求时复用同一幂等键。用返回的 ID 执行 `run show ID` 或 `run cancel ID`。任务失败时核对 [PG 轨迹的起点与覆盖](README.md#pg-轨迹的起点与覆盖)中的 `problem.code`。仅在 `coverage.complete` 为真时使用返回的 `closed_intervals`，缺少闭合区间时无法确认完整耗时。
+- `run show ID` 与 `run cancel ID` 仅接受 HTTP 200。CLI 在输出前核对任务编号、状态及对应字段，拒绝顶层重复键。响应上限为服务端 2 MiB 任务载荷另加 4 KiB 外层字段。失败任务必须带 `problem.code`，成功任务必须带结果，其余状态不带两者。取消请求可能读到已完成的原结果。CLI 检查演化结果中的算法版本和四项摘要格式、参与变化的时间边界、排除原因及覆盖声明。部分覆盖时允许返回已确认的变化，禁止附带闭合耗时。检查不含原始输入重放或摘要重算。无效响应不写标准输出，保留原 ID 重读，勿重新提交。
 
 ### 按定义查询耗时与指定发布复查
 
@@ -175,7 +176,7 @@ CLI 从单份 OpenAPI 3 JSON 或 YAML 提取内联 paths 下的 HTTP 操作。�
 ```
 
 - 同一模块内，生效区间有交集、方法相同、路径相同的操作标为 conflict。路径参数改名仍算同一路径。返回最早的冲突编号。同名、不同方法或相邻有效期可独立登记。
-- 预览返回 new 或 conflict，仅读取目录。提交时重新检查，发现任何冲突返回 HTTP 409，整批不写入。此时请重新预览查看完整清单。成功返回 created 和服务端生成的字符串编号。重复提交不会更新旧接口。该策略仅用于批量登记。
+- 预览返回 new 或 conflict，仅读取目录。提交时重新检查，发现任何冲突返回 HTTP 409，整批不写入。此时请重新预览查看完整清单。成功返回 created 和服务端生成的字符串编号。重复提交不会更新旧接口。该策略仅用于批量登记。直接调用批量登记 API 时，省略 `apply` 表示预览，省略 `active_to_us` 表示无结束时间。这两个字段显式传 `null` 返回 400。
 
 ### PG 模板结果
 

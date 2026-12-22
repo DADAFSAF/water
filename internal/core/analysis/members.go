@@ -45,42 +45,47 @@ func (m Membership) Sum(links []observation.Link, values []model.Thing, measure 
 	if err != nil {
 		return MemberTotal{}, err
 	}
-	population, err := selectMembers(scope, match.Links, values, m.Complete)
+	samples, known, err := selectMembers(match.Links, values)
 	if err != nil {
 		return MemberTotal{}, err
 	}
+	population := metric.Population{Scope: scope, Samples: samples}
+	if m.Complete {
+		population.Expected = &known
+	}
 	result, err := measure.Aggregate(population, metric.Sum, true)
+	// Unknown membership hides the denominator, but a known member without
+	// a visible sample is still a gap. Invalid samples have their own reasons.
+	if err == nil && !m.Complete && known > len(samples) {
+		result.Gaps[metric.MissingSample] = known - len(samples)
+	}
 	return MemberTotal{At: m.At, Cutoff: m.Cutoff, Links: match.Links, Result: result}, err
 }
 
-func selectMembers(scope string, links []observation.Link, values []model.Thing, complete bool) (metric.Population, error) {
+func selectMembers(links []observation.Link, values []model.Thing) ([]model.Thing, int, error) {
 	selected := make(map[string]bool, len(links))
 	for _, link := range links {
 		key, err := link.Subject.Index()
 		if err != nil {
-			return metric.Population{}, err
+			return nil, 0, err
 		}
 		selected[key] = false
 	}
-	p := metric.Population{Scope: scope}
-	if complete {
-		expected := len(selected)
-		p.Expected = &expected
-	}
+	var samples []model.Thing
 	for _, v := range values {
 		key, err := v.Ref.Index()
 		if err != nil {
-			return metric.Population{}, err
+			return nil, 0, err
 		}
 		seen, member := selected[key]
 		if !member {
 			continue
 		}
 		if seen {
-			return metric.Population{}, errors.New("multiple resolved samples for one member")
+			return nil, 0, errors.New("multiple resolved samples for one member")
 		}
 		selected[key] = true
-		p.Samples = append(p.Samples, v)
+		samples = append(samples, v)
 	}
-	return p, nil
+	return samples, len(selected), nil
 }

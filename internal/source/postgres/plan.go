@@ -114,11 +114,22 @@ func projection(t Template, b Binding, r Request) (string, string, error) {
 		if b.AvailableUS != "" {
 			n++
 		}
-		order := fmt.Sprintf(" ORDER BY %s DESC, %s DESC LIMIT $%d OFFSET $%d", quote(b.TimeUS), quote(b.RowKey), n, n+1)
+		order := fmt.Sprintf(" ORDER BY %s DESC, %s DESC LIMIT $%d OFFSET $%d", sortColumn(b, t.Fields, b.TimeUS), sortColumn(b, t.Fields, b.RowKey), n, n+1)
 		return strings.Join(fields, ", "), order, nil
 	default:
 		return "", "", errors.New("unsupported query mode")
 	}
+}
+
+// PostgreSQL resolves a bare ORDER BY name against output aliases first.
+// Qualify only shadowed keys so existing unambiguous baselines stay identical.
+func sortColumn(b Binding, fields []string, key string) string {
+	for _, name := range fields {
+		if name == key && b.Columns[name] != key {
+			return quote(b.Relation) + "." + quote(key)
+		}
+	}
+	return quote(key)
 }
 
 // Generate builds a new plan without opening a connection. Callers must authorize

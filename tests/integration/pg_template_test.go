@@ -21,6 +21,9 @@ func TestPGTemplatePublication(t *testing.T) {
 		r := templateFixture(t, owner)
 		store.ValidateTemplates = r.ValidateTemplates
 		b := templateDataset(t, r)
+		named := catalog.NamedTemplate{Name: "latest", QueryTemplate: *b.Query}
+		named.SQL = named.Generated
+		b.Named = []catalog.NamedTemplate{named}
 		d := catalog.BoundDraft{Scope: "P", Datasets: []catalog.DatasetBinding{b}}
 		raw := []byte("namespace: P\nsubject: request\nidentity: [id]\naxis: state\nstart: began\ntarget: done")
 		id, err := store.SaveProjectDraft(t.Context(), "writer", "sql", raw, 0, d)
@@ -31,7 +34,14 @@ func TestPGTemplatePublication(t *testing.T) {
 		assertTemplateRows(t, store, r, original)
 		verifyConfirmedTemplate(t, owner, store, original, b)
 		verifyTemplateHTTP(t, store, r, b, id, original)
-		b.Query.SQL += "; SELECT 1"
+		invalidDefault := *b.Query
+		invalidDefault.SQL += "; SELECT 1"
+		copyBinding := b
+		copyBinding.Query = &invalidDefault
+		if err := r.ValidateTemplates(catalog.BoundDraft{Scope: "P", Datasets: []catalog.DatasetBinding{copyBinding}}); !errors.Is(err, catalog.ErrInvalidBinding) {
+			t.Fatal("invalid default accepted")
+		}
+		b.Named[0].SQL += "; SELECT 1"
 		_, err = store.SaveProjectDraft(t.Context(), "writer", "sql", raw, 1, d)
 		requireDirectorySQL(t, err)
 		c.ExpectedPublication, c.Revision, c.RequestID = original, 2, "pg-v2"
@@ -138,6 +148,14 @@ func verifyTemplateHTTP(t *testing.T, store postgres.Store, r *pg.CountRegistry,
 	if current["publication_id"] != pub || fmt.Sprint(preview["rows"]) != "[[first] [second]]" || fmt.Sprint(preview["rows"]) != fmt.Sprint(current["rows"]) {
 		t.Fatal(preview, current)
 	}
+	query["template_name"] = "latest"
+	named := h.call(t, token, "POST", prefix+"definitions/"+id+"/sql-results/rows", query, 200)
+	if named["template_name"] != "latest" || fmt.Sprint(named["rows"]) != "[[second] [first]]" {
+		t.Fatal(named)
+	}
+	query["template_name"] = "missing"
+	h.call(t, token, "POST", prefix+"definitions/"+id+"/sql-results/rows", query, 422)
+	delete(query, "template_name")
 	// At cutoff 1 only "first" is visible. Check each path against the hand baseline.
 	one := int64(1)
 	zero, four := int64(0), int64(4)
@@ -161,4 +179,37 @@ func templateDataset(t *testing.T, r *pg.CountRegistry) catalog.DatasetBinding {
 		Fields: map[string]string{"project_id": "project", "occurred_at_us": "started_at", "available_at_us": "available", "record_id": "id"}}}
 	b.Query = templateDraft(t, r, b)
 	return b
+}
+
+func TestTemplateOrderUsesPhysicalKeys(t *testing.T) {
+	withCatalog(t, func(t *testing.T, db *sql.DB, _ postgres.Store) {
+		r := templateFixture(t, db)
+		_, err := db.ExecContext(t.Context(), `INSERT INTO events VALUES ('P',1,1,1,'zzz'),('P',2,2,3,'aaa')`)
+		requireDirectorySQL(t, err)
+		b := templateDataset(t, r)
+		b.Query = nil
+		b.Fields["started_at"] = "id"
+		b.Fields["id"] = "available"
+		fields := []string{"started_at", "id"}
+		base, err := r.GenerateTemplate("P", b, fields, nil)
+		requireDirectorySQL(t, err)
+		b.Query = &catalog.QueryTemplate{Fields: fields, Generated: base, SQL: base}
+		start, end := int64(0), int64(4)
+		for _, tc := range []struct {
+			sql  string
+			want []string
+		}{
+			{base, []string{"second", "aaa", "zzz", "first"}},
+			{strings.ReplaceAll(base, " DESC", " ASC"), []string{"first", "zzz", "aaa", "second"}},
+		} {
+			b.Query.SQL = tc.sql
+			for i, want := range tc.want {
+				rows, err := r.QueryTemplate(t.Context(), "P", b, pg.Request{StartUS: &start, EndUS: &end, AsOfUS: &end, Page: i + 1, PageSize: 1})
+				requireDirectorySQL(t, err)
+				if len(rows) != 1 || rows[0][0] != want {
+					t.Fatalf("page %d got %v want %s", i+1, rows, want)
+				}
+			}
+		}
+	})
 }

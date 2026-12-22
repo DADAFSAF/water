@@ -48,6 +48,9 @@ type trendRead struct {
 	summaryDrift error
 }
 
+// ErrTrendCalendar means the previous local day cannot be represented by consecutive midnights.
+var ErrTrendCalendar = errors.New("previous business day has no valid midnight boundary")
+
 // ReadTrend pins both days to one source snapshot and one published mapping.
 func ReadTrend(ctx context.Context, reader source.AggregateReader, q source.AggregateQuery, pub string, zone *time.Location, selection Breakdown) (Trend, error) {
 	r, ok := reader.(countReader)
@@ -58,25 +61,39 @@ func ReadTrend(ctx context.Context, reader source.AggregateReader, q source.Aggr
 	if err != nil {
 		return Trend{}, err
 	}
-	current := time.UnixMicro(q.StartUS).In(zone)
-	previous, err := temporal.DayWindowUS(current.AddDate(0, 0, -1).Format(time.DateOnly), zone)
+	start, err := previousDayStart(q.StartUS, zone)
 	if err != nil {
 		return Trend{}, err
 	}
-	start, end, _ := previous.Bounds()
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return Trend{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	t := Trend{Publication: pub, Zone: zone.String(), AsOf: q.AsOfUS,
-		Previous: TrendPoint{Start: start, End: end, Version: pub},
+		Previous: TrendPoint{Start: start, End: q.StartUS, Version: pub},
 		Current:  TrendPoint{Start: q.StartUS, End: q.EndUS, Version: pub}}
 	read := trendRead{reader: r, tx: tx, query: q, statisticsPlan: plan}
 	if err := read.analyze(ctx, selection, &t); err != nil {
 		return Trend{}, err
 	}
 	return t, tx.Commit()
+}
+
+func previousDayStart(currentStart int64, zone *time.Location) (int64, error) {
+	// Move the calendar date in UTC so a skipped local midnight cannot normalize
+	// to a different day before DayWindowUS checks the requested boundaries.
+	y, m, d := time.UnixMicro(currentStart).In(zone).Date()
+	date := time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC)
+	previous, err := temporal.DayWindowUS(date.Format(time.DateOnly), zone)
+	if err != nil {
+		return 0, ErrTrendCalendar
+	}
+	start, end, _ := previous.Bounds()
+	if end != currentStart {
+		return 0, ErrTrendCalendar
+	}
+	return start, nil
 }
 
 func (r trendRead) analyze(ctx context.Context, b Breakdown, t *Trend) error {

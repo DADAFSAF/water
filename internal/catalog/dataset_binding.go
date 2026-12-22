@@ -1,6 +1,9 @@
 package catalog
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // ErrProjectMapping means the deployment cannot isolate this project with the published mapping.
 var ErrProjectMapping = errors.New("missing or ambiguous project mapping")
@@ -24,6 +27,7 @@ type DatasetMapping struct {
 	Version string            `json:"version"`
 	Fields  map[string]string `json:"fields"`
 	Query   *QueryTemplate    `json:"query_template,omitempty"`
+	Named   []NamedTemplate   `json:"query_templates,omitempty"`
 }
 
 // Validate checks registered references, adapter type and field mappings.
@@ -35,7 +39,7 @@ func (b DatasetBinding) Validate() error {
 	if len(b.Fields) > 64 || b.Fields["project_id"] == "" {
 		return ErrInvalidBinding
 	}
-	if b.Query != nil && (b.Adapter != "postgres" || !b.Query.valid()) {
+	if !b.validTemplates() {
 		return ErrInvalidBinding
 	}
 	for logical, physical := range b.Fields {
@@ -66,4 +70,74 @@ type QueryTemplate struct {
 
 func (t QueryTemplate) valid() bool {
 	return len(t.Fields) > 0 && len(t.Fields) <= 64 && len(t.Filters) <= 32 && t.Generated != "" && len(t.Generated) <= 16384 && t.SQL != "" && len(t.SQL) <= 16384
+}
+
+// NamedTemplate shares a binding's physical mapping and publication.
+type NamedTemplate struct {
+	Name string `json:"name"`
+	QueryTemplate
+}
+
+// HasTemplates includes bindings with only named templates.
+func (b DatasetBinding) HasTemplates() bool {
+	return b.Query != nil || len(b.Named) > 0
+}
+
+func (b DatasetBinding) validTemplates() bool {
+	if b.HasTemplates() && b.Adapter != "postgres" || len(b.Named) > 16 || b.Query != nil && !b.Query.valid() {
+		return false
+	}
+	seen := make(map[string]bool, len(b.Named))
+	for _, t := range b.Named {
+		if !reference(t.Name) || seen[t.Name] || !t.valid() {
+			return false
+		}
+		seen[t.Name] = true
+	}
+	return true
+}
+
+// SelectTemplate creates an execution view without modifying the released binding.
+// An omitted name only selects the legacy default, never the first named entry.
+func (b DatasetBinding) SelectTemplate(name string) (DatasetBinding, error) {
+	if b.Validate() != nil {
+		return DatasetBinding{}, ErrInvalidBinding
+	}
+	if name != "" {
+		b.Query = nil
+		for _, t := range b.Named {
+			if t.Name == name {
+				b.Query = &t.QueryTemplate
+				break
+			}
+		}
+	}
+	if b.Query == nil {
+		return DatasetBinding{}, ErrInvalidBinding
+	}
+	b.Named = nil
+	return b, nil
+}
+
+// SupportsElapsed requires an explicit observation projection. Generic detail
+// templates do not imply complete revision history or observation coverage.
+func (b DatasetBinding) SupportsElapsed() bool {
+	selected, err := b.SelectTemplate("elapsed")
+	if err != nil {
+		return false
+	}
+	t := selected.Query
+	fields := []string{"object_id", "record_id", "revision", "occurred_at_us", "available_at_us", "retracted", "coverage_complete"}
+	if t.SQL != t.Generated || !slices.Equal(t.Fields, fields) || !slices.Equal(t.Filters, []string{"object_id"}) {
+		return false
+	}
+	seen := map[string]bool{b.Fields["project_id"]: true}
+	for _, key := range fields {
+		col := b.Fields[key]
+		if col == "" || seen[col] {
+			return false
+		}
+		seen[col] = true
+	}
+	return true
 }

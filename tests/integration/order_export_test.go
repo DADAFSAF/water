@@ -3,12 +3,16 @@
 package integration
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/DADAFSAF/water/internal/acceptance"
 	"github.com/DADAFSAF/water/internal/catalog"
 	"github.com/DADAFSAF/water/internal/source/httpobs"
 	"github.com/DADAFSAF/water/internal/storage/postgres"
@@ -37,20 +41,61 @@ func TestOrderExport(t *testing.T) {
 		requireDirectorySQL(t, err)
 		pub, err := store.Switch(t.Context(), catalog.Change{Definition: id, Scope: "demo", Actor: "tester", RequestID: "test", Revision: 1})
 		requireDirectorySQL(t, err)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
-		for _, tc := range []struct {
-			end, cutoff int
-			want        any
-			reason      string
-		}{
-			{50, 29, nil, "missing_observation"}, {50, 30, float64(10), ""}, {50, 60, nil, "missing_observation"}, {51, 60, float64(40), ""}, {51, 91, nil, "incomplete_coverage"},
-		} {
-			body := map[string]any{"object_id": "demo", "start_us": 0, "end_us": tc.end, "as_of_us": tc.cutoff}
-			out := h.call(t, "query", "POST", mallRoot+"/publications/"+pub+"/elapsed", body, 200)
-			end := out["end"].(map[string]any)
-			if out["elapsed_us"] != tc.want || tc.reason != "" && end["reason"] != tc.reason || end["binding_id"] == nil || end["page"] == nil {
-				t.Fatalf("case %+v: %v", tc, out)
+		token := rand.Text() + rand.Text()
+		server := httptest.NewServer(d.Routes(store, nil, []transport.Client{{Token: token, Scope: "demo", Queries: true}}, nil, nil, nil))
+		defer server.Close()
+		verifier, err := acceptance.NewElapsedVerifier(server.URL, "demo", pub, token)
+		requireDirectorySQL(t, err)
+		file, err := os.Open("../../testdata/httpobs/order-export-acceptance.json")
+		requireDirectorySQL(t, err)
+		defer file.Close()
+		plan, err := acceptance.ReadElapsedPlan(file)
+		requireDirectorySQL(t, err)
+		if len(plan.Cases) != 5 {
+			t.Fatalf("expected five order samples, got %d", len(plan.Cases))
+		}
+		check := func(t *testing.T, index int) {
+			t.Helper()
+			sample := plan.Cases[index%len(plan.Cases)]
+			if err := verifier.Verify(t.Context(), sample); err != nil {
+				t.Fatalf("%s: %v", sample.Name, err)
 			}
+		}
+		for i := range plan.Cases {
+			check(t, i)
+		}
+		if seconds := os.Getenv("WATER_TEST_ORDER_SECONDS"); seconds != "" {
+			runOrderLoad(t, seconds, check)
+		}
+	})
+}
+
+// Keep the five hand-checked cases in rotation with at most four outstanding
+// queries and 40 scheduled reads per second. The fixture is loopback-only.
+func runOrderLoad(t *testing.T, seconds string, check func(*testing.T, int)) {
+	t.Helper()
+	duration, err := strconv.Atoi(seconds)
+	if err != nil || duration < 1 || duration > 3600 {
+		t.Fatal("WATER_TEST_ORDER_SECONDS must be 1..3600")
+	}
+	t.Run("sustained", func(t *testing.T) {
+		for i := 0; i < 4; i++ {
+			t.Run(fmt.Sprintf("client-%d", i), func(t *testing.T) {
+				t.Parallel()
+				ticker := time.NewTicker(100 * time.Millisecond)
+				defer ticker.Stop()
+				deadline := time.Now().Add(time.Duration(duration) * time.Second)
+				completed := 0
+				var slowest time.Duration
+				for time.Now().Before(deadline) {
+					start := time.Now()
+					check(t, i+completed)
+					slowest = max(slowest, time.Since(start))
+					completed++
+					<-ticker.C
+				}
+				t.Logf("verified %d queries, slowest %v", completed, slowest)
+			})
 		}
 	})
 }

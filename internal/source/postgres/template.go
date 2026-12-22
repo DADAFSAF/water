@@ -52,6 +52,18 @@ func (r *CountRegistry) templatePlan(scope string, b catalog.DatasetBinding, fie
 // ValidateTemplates checks every confirmed SQL before a publication is written.
 func (r *CountRegistry) ValidateTemplates(d catalog.BoundDraft) error {
 	for _, b := range d.Datasets {
+		if b.Validate() != nil {
+			return catalog.ErrInvalidBinding
+		}
+		named := b.Named
+		b.Named = nil
+		for _, t := range named {
+			candidate := b
+			candidate.Query = &t.QueryTemplate
+			if _, err := r.confirmedPlan(d.Scope, candidate, contractRequest(t.Filters)); err != nil {
+				return err
+			}
+		}
 		if b.Query != nil {
 			if _, err := r.confirmedPlan(d.Scope, b, contractRequest(b.Query.Filters)); err != nil {
 				return err
@@ -70,7 +82,7 @@ func (r *CountRegistry) confirmedPlan(scope string, b catalog.DatasetBinding, q 
 	if err != nil {
 		return Plan{}, err
 	}
-	if plan.SQL != t.Generated || !allowedOrder(plan.SQL, t.SQL, binding) {
+	if plan.SQL != t.Generated || !allowedOrder(plan.SQL, t.SQL, binding, t.Fields) {
 		return Plan{}, catalog.ErrInvalidBinding
 	}
 	plan.SQL = t.SQL
@@ -78,15 +90,16 @@ func (r *CountRegistry) confirmedPlan(scope string, b catalog.DatasetBinding, q 
 }
 
 // The only editable grammar is ASC or DESC for either declared sort key.
-func allowedOrder(base, edited string, b Binding) bool {
-	a := " ORDER BY " + quote(b.TimeUS) + " DESC, " + quote(b.RowKey) + " DESC"
+func allowedOrder(base, edited string, b Binding, fields []string) bool {
+	when, key := sortColumn(b, fields, b.TimeUS), sortColumn(b, fields, b.RowKey)
+	a := " ORDER BY " + when + " DESC, " + key + " DESC"
 	head, tail, ok := strings.Cut(base, a)
 	if !ok {
 		return false
 	}
 	for _, first := range []string{"ASC", "DESC"} {
 		for _, second := range []string{"ASC", "DESC"} {
-			if edited == head+" ORDER BY "+quote(b.TimeUS)+" "+first+", "+quote(b.RowKey)+" "+second+tail {
+			if edited == head+" ORDER BY "+when+" "+first+", "+key+" "+second+tail {
 				return true
 			}
 		}

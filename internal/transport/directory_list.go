@@ -73,15 +73,19 @@ func directoryPagination(raw string) (int64, int, bool) {
 		if len(val) != 1 {
 			return 0, 0, false
 		}
-		n, err := strconv.ParseInt(val[0], 10, 64)
-		if err != nil || n < 1 {
-			return 0, 0, false
-		}
-		switch {
-		case key == "after_id":
-			after = n
-		case key == "limit" && n <= 100:
-			limit = int(n)
+		switch key {
+		case "after_id":
+			id, ok := parseDirectoryID(val[0])
+			if !ok {
+				return 0, 0, false
+			}
+			after = id
+		case "limit":
+			n, err := strconv.Atoi(val[0])
+			if err != nil || n < 1 || n > 100 {
+				return 0, 0, false
+			}
+			limit = n
 		default:
 			return 0, 0, false
 		}

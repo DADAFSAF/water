@@ -27,6 +27,8 @@ type resource struct {
 	Index        string `json:"index"`
 	APIKeyEnv    string `json:"api_key_env,omitempty"`
 }
+type registeredResource struct{ Source, Resource, Version string }
+
 type resourceKey struct{ scope, source, resource, version string }
 
 // Registry resolves physical resources registered by the operator.
@@ -88,7 +90,8 @@ func (r *Registry) add(item resource) error {
 		value = item.Scope
 	}
 	u.Host = strings.ToLower(u.Host)
-	r.resources[key] = Reader{dedicated: item.Dedicated, projectField: item.ProjectField, projectValue: value, endpoint: u.String(), project: item.Scope, client: readClient(), credential: credential}
+	r.resources[key] = Reader{registration: registeredResource{item.Source, item.Resource, item.Version},
+		dedicated: item.Dedicated, projectField: item.ProjectField, projectValue: value, endpoint: u.String(), project: item.Scope, client: readClient(), credential: credential}
 	return nil
 }
 

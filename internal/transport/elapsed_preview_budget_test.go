@@ -16,6 +16,8 @@ import (
 	"github.com/DADAFSAF/water/internal/source/httpobs"
 )
 
+const previewBody = `{"revision":2,"object_id":"order","start_us":0,"end_us":10,"as_of_us":20}`
+
 type draftCompletedAtDeadline struct{ BindingStore }
 
 func (draftCompletedAtDeadline) ReadProjectDraft(ctx context.Context, _, _ string) (catalog.ProjectDraft, error) {
@@ -29,7 +31,7 @@ func (draftCompletedAtDeadline) ReadProjectDraft(ctx context.Context, _, _ strin
 	}}, nil
 }
 
-func requestDraftPreview(t *testing.T, bindings BindingStore) *httptest.ResponseRecorder {
+func requestDraftPreview(t *testing.T, bindings BindingStore, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	const token = "test-draft-authorization-token-01"
 	reg, err := httpobs.NewRegistry(`[{"scope":"P","service":"unused","contract":"v1","url":"http://127.0.0.1:1/events"}]`)
@@ -40,7 +42,7 @@ func requestDraftPreview(t *testing.T, bindings BindingStore) *httptest.Response
 	client := Client{Name: "reader", Scope: "P", Token: token, Queries: true, Directory: true}
 	handler := d.Routes(nil, nil, []Client{client}, nil, nil, nil)
 	r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/definitions/shipping/draft/elapsed",
-		strings.NewReader(`{"revision":2,"object_id":"order","start_us":0,"end_us":10,"as_of_us":20}`))
+		strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Accept", "application/json")
 	out := httptest.NewRecorder()
@@ -50,7 +52,7 @@ func requestDraftPreview(t *testing.T, bindings BindingStore) *httptest.Response
 
 func TestPreviewElapsedPreservesDraftAtDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		out := requestDraftPreview(t, draftCompletedAtDeadline{})
+		out := requestDraftPreview(t, draftCompletedAtDeadline{}, previewBody)
 		var got struct {
 			Definition string `json:"definition_id"`
 			Revision   int64  `json:"draft_revision"`
@@ -71,20 +73,39 @@ func TestPreviewElapsedPreservesDraftAtDeadline(t *testing.T) {
 	})
 }
 
-type draftTimedOut struct{ BindingStore }
+type draftTimedOut struct {
+	BindingStore
+	driverError bool
+}
 
-func (draftTimedOut) ReadProjectDraft(ctx context.Context, _, _ string) (catalog.ProjectDraft, error) {
+func (p draftTimedOut) ReadProjectDraft(ctx context.Context, _, _ string) (catalog.ProjectDraft, error) {
 	<-ctx.Done()
+	if p.driverError {
+		return catalog.ProjectDraft{}, catalog.ErrProjectDraftNotFound
+	}
 	return catalog.ProjectDraft{}, ctx.Err()
 }
 
 func TestPreviewElapsedDraftReadTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		out := requestDraftPreview(t, draftTimedOut{})
-		if out.Code != http.StatusGatewayTimeout || time.Since(start) != budget.Query ||
-			!strings.Contains(out.Body.String(), `"code":"gateway_timeout"`) {
-			t.Fatalf("unexpected draft read failure: status=%d elapsed=%v body=%s", out.Code, time.Since(start), out.Body)
+		for _, driverError := range []bool{false, true} {
+			start := time.Now()
+			out := requestDraftPreview(t, draftTimedOut{driverError: driverError}, previewBody)
+			if out.Code != http.StatusGatewayTimeout || time.Since(start) != budget.Query ||
+				!strings.Contains(out.Body.String(), `"code":"gateway_timeout"`) {
+				t.Fatalf("unexpected draft read failure: status=%d elapsed=%v body=%s", out.Code, time.Since(start), out.Body)
+			}
+		}
+	})
+}
+
+func TestDraftRejectsMixedClocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, field := range []string{`"day":"today","time_zone":"UTC"`, `"time_zone":"UTC"`} {
+			body := strings.TrimSuffix(previewBody, "}") + "," + field + "}"
+			if got := requestDraftPreview(t, draftTimedOut{}, body); got.Code != http.StatusBadRequest {
+				t.Errorf("%s: expected 400 before draft lookup, got %d", field, got.Code)
+			}
 		}
 	})
 }

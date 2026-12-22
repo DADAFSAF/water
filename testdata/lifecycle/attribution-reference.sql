@@ -10,5 +10,4 @@ selected AS (
    AND at_us>=c.at_us-10 AND at_us<c.at_us ORDER BY at_us DESC LIMIT 1
  ) t ON true
 )
-SELECT string_agg(concat_ws('/',cutoff,id,coalesce(channel,'unassigned')),',' ORDER BY cutoff,id)
-FROM selected;
+SELECT 20, cutoff, concat_ws('/',cutoff,id,coalesce(channel,'unassigned')) FROM selected;

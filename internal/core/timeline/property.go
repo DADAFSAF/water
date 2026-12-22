@@ -86,8 +86,8 @@ func propertyValue(p semantic.Property, v model.Value, key string) (string, erro
 	if gap != "" && gap != model.NullValue {
 		return "", fmt.Errorf("invalid property: %s", gap)
 	}
-	if n != nil && p.Mutability == model.Fixed {
+	if n != nil && p.Mutability == model.Fixed && !p.Type.Identifier {
 		return n.RatString(), nil
 	}
-	return v.Text, nil
+	return p.Type.ComparisonText(v.Text), nil
 }

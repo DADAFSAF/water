@@ -9,7 +9,7 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 [对外接入指南](doc/external/README.md) · [公共类型与字段字典](doc/external/models.md) · [OpenAPI 3.1](doc/external/openapi.json)
 
-当前契约版本为 **1.19.0**。业务日请求数趋势在两期可比时返回半小时分段，尾段截止于共同覆盖终点。访问运行中服务的 `GET /openapi.json` 核对版本。Water 响应头 `X-Request-ID` 用于定位单次请求。接入方可按[生成说明](doc/external/clients.md#生成与调用)生成自己的客户端。
+当前契约版本为 **1.20.0**。同一 PG 绑定可维护默认模板和命名模板，耗时度量可从 HTTP 或 PG 读取观测。详见[模板和耗时接入约定](doc/external/README.md)。业务日请求数趋势在两期可比时返回半小时分段，尾段截止于共同覆盖终点。访问运行中服务的 `GET /openapi.json` 核对版本。Water 响应头 `X-Request-ID` 用于定位单次请求。接入方可按[生成说明](doc/external/clients.md#生成与调用)生成自己的客户端。
 
 ## 本机复验入口
 

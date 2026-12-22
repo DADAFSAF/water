@@ -20,6 +20,9 @@ import (
 // A later witness withdraws coverage without changing any source transition.
 const trackPages = `
 INSERT INTO track_coverage VALUES
+ ('other','paged',0,100,NULL,'listed',false,'other-project'),
+ ('demo','other',0,100,NULL,'listed',false,'other-object'),
+ ('demo','paged',0,99,NULL,'listed',false,'other-window'),
  ('demo','paged',0,100,1,'listed',true,'full'),
  ('demo','paged',0,100,101,'listed',false,'gap'),
  ('demo','paged',0,100,102,'listed',true,'   '),
@@ -73,9 +76,15 @@ GRANT SELECT ON track_coverage TO `+f.role)
 	}
 	checkTrackFailure(t, b.trackResponse(t, 0), 422, "missing_initial_evidence")
 	_, err = f.owner.ExecContext(t.Context(), `INSERT INTO listing_log VALUES
- (20000,'demo','paged','step-1',1,1,1,'listed','unlisted')`)
+ (20000,'demo','paged','step-1',1,106,1,'listed','unlisted')`)
 	requireDirectorySQL(t, err)
-	checkTrackFailure(t, b.trackResponse(t, 100), 503, "history_limit_exceeded")
+	checkTrackFailure(t, b.trackResponse(t, 106), 503, "history_limit_exceeded")
+	// An undated witness cannot be ordered relative to the last complete one.
+	_, err = f.owner.ExecContext(t.Context(), `INSERT INTO track_coverage VALUES
+ ('demo','paged',0,100,NULL,'listed',false,'undated-gap')`)
+	requireDirectorySQL(t, err)
+	checkTrackFailure(t, b.trackResponse(t, 100), 503, "invalid_track_coverage")
+	checkTrackFailure(t, b.trackResponse(t, 0), 503, "invalid_track_coverage")
 }
 
 func (b listingBinding) trackResponse(t *testing.T, cut int64) *httptest.ResponseRecorder {

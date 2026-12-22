@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -89,6 +90,26 @@ func TestMemberSnapshot(t *testing.T) {
 	}
 }
 
+func TestMemberUnknownCoverageKeepsKnownGaps(t *testing.T) {
+	q := memberFixture(t)
+	*q.Complete = false
+	second := q.Links[1]
+	second.ID = "B-again"
+	second.Evidence = "another-B"
+	q.Links = append(q.Links, second)
+	*q.Samples[1].Available = 31
+	q.Samples[0].Unit = "other"
+	got := memberCall(t, q, "ok", 200)
+	if len(got.Links) != 3 || got.Expected != nil || got.Total != nil || got.Gaps["missing_sample"] != 1 || got.Gaps["wrong_unit"] != 1 {
+		t.Fatal(got)
+	}
+	*q.Cutoff = 31
+	got = memberCall(t, q, "ok", 200)
+	if got.Valid != 1 || got.Gaps["missing_sample"] != 0 || got.Expected != nil || got.Total != nil {
+		t.Fatal(got)
+	}
+}
+
 func TestMemberRevisions(t *testing.T) {
 	q := memberFixture(t)
 	correction := q.Links[0]
@@ -144,4 +165,35 @@ func TestMemberBoundaries(t *testing.T) {
 	memberCall(t, q, "ok", 422)
 	q.At = nil
 	memberCall(t, q, "ok", 400)
+}
+
+func TestMemberRelationWireFields(t *testing.T) {
+	raw, err := json.Marshal(memberFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}}).ServeHTTP
+	for _, tc := range []struct {
+		fields string
+		status int
+	}{
+		{`"until_us":null`, 400},
+		{`"retracted":null`, 400},
+		{`"retracted":false`, 200},
+		{`"until_us":11`, 200},
+		{`"retracted":true,"group_id":null`, 400},
+		{`"extra_field":1`, 400},
+	} {
+		body := strings.Replace(string(raw), `"record_id":"A"`, tc.fields+`,"record_id":"A"`, 1)
+		if strings.Contains(tc.fields, `"retracted":true`) {
+			body = strings.Replace(body, `"group_id":"G","retracted":true`, `"retracted":true`, 1)
+		}
+		req := httptest.NewRequest("POST", "/v1/queries/member-sum", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer ok")
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != tc.status {
+			t.Errorf("%s: got %d want %d", tc.fields, w.Code, tc.status)
+		}
+	}
 }
