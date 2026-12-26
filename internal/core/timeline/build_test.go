@@ -92,3 +92,54 @@ func TestFreshEntryDoesNotCompleteEarlierRound(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoricalElapsedAcrossMidnight(t *testing.T) {
+	d := semantic.Definition{Namespace: "p", Subject: "item", Identity: []string{"key"}, Start: "A", Target: "B"}
+	midnight := time.Date(2025, 1, 2, 0, 0, 0, 0, time.FixedZone("UTC+8", 8*3600))
+	at := func(min int) time.Time { return midnight.Add(time.Duration(min) * time.Minute) }
+	a := observation.Event{Object: "01", ID: "a", Revision: 1, State: "A", Occurred: at(-1), Available: at(-1)}
+	b := observation.Event{Object: "01", ID: "b", Revision: 1, State: "B", Occurred: at(2), Available: at(3)}
+	fix := b
+	fix.Revision, fix.Occurred, fix.Available = 2, at(4), at(7)
+	c := observation.Coverage{Start: at(-2), End: at(6), Available: at(5)}
+	for _, tc := range []struct {
+		site, cut, want int
+		ok              bool
+	}{
+		{2, 4, 0, false}, {2, 5, 3, true}, {2, 7, 0, false}, {4, 7, 5, true}, {2, 5, 3, true},
+	} {
+		h, err := BuildAsOf(d, []string{"01"}, []observation.Event{fix, b, a, b}, c, at(tc.site), at(tc.cut))
+		if err != nil || h.AsOfUS == nil || *h.AsOfUS != at(tc.cut).UnixMicro() {
+			t.Fatalf("%+v: %+v %v", tc, h, err)
+		}
+		if got, ok := h.Elapsed(0); ok != tc.ok || got != time.Duration(tc.want)*time.Minute {
+			t.Errorf("%+v: %v %t", tc, got, ok)
+		}
+	}
+}
+
+func TestIndependentCutoffPrecision(t *testing.T) {
+	d := semantic.Definition{Namespace: "p", Subject: "thing", Identity: []string{"id"}, Start: "A", Target: "B"}
+	at := time.UnixMicro(1)
+	cut := time.UnixMicro(2).Add(time.Nanosecond)
+	if _, err := BuildAsOf(d, []string{"x"}, nil, observation.Coverage{}, at, cut); err == nil {
+		t.Fatal("independent cutoff silently truncated")
+	}
+	h, err := Build(d, "x", nil, observation.Coverage{}, cut)
+	if err != nil || h.AsOfUS != nil || !h.At.Equal(cut) {
+		t.Fatal("legacy single clock changed", h, err)
+	}
+}
+
+func TestElapsedRepresentableRange(t *testing.T) {
+	first := time.UnixMicro(0)
+	last := first.Add(time.Duration(1<<63 - 1))
+	h := History{At: last.Add(time.Second), Rounds: []Round{{Start: first, End: last}, {Start: first, End: last.Add(time.Nanosecond)}},
+		Coverage: observation.Coverage{Start: first, End: last.Add(time.Second), Available: last}}
+	if got, ok := h.Elapsed(0); !ok || got != time.Duration(1<<63-1) {
+		t.Fatal(got, ok)
+	}
+	if got, ok := h.Elapsed(1); ok || got != 0 {
+		t.Fatal("saturated duration reported as measured", got)
+	}
+}

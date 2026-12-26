@@ -58,7 +58,15 @@ func readPage(ctx context.Context, reader source.ObservationReader, q source.Que
 }
 
 func sameRead(first, next source.Page) bool {
+	// Complete pages allow either an omitted partition list or an empty
+	// array. Normalize the local copies only, retaining the original evidence.
+	if len(first.Coverage.MissingPartitions) == 0 && len(next.Coverage.MissingPartitions) == 0 {
+		first.Coverage.MissingPartitions, next.Coverage.MissingPartitions = nil, nil
+	}
 	return first.ObjectID == next.ObjectID && first.Existence == next.Existence &&
-		first.Snapshot == next.Snapshot && next.Coverage.Complete != nil && *next.Coverage.Complete &&
+		first.Snapshot == next.Snapshot &&
+		reflect.DeepEqual(first.SnapshotAsOf, next.SnapshotAsOf) &&
+		reflect.DeepEqual(first.ObservedMax, next.ObservedMax) &&
+		next.Coverage.Complete != nil && *next.Coverage.Complete &&
 		reflect.DeepEqual(first.Coverage, next.Coverage)
 }

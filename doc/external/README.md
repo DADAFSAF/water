@@ -2,7 +2,7 @@
 
 [调用方配置、在线文档与多语言生成](clients.md)
 
-**OpenAPI 1.20.0** 支持同一 PG 数据集的多套查询模板和按对象计算耗时。
+**OpenAPI 1.29.1** 区分任务访问检查超时和任务不可用。1.29.0 增加[目录类型引用与属性组](#endpoint-type)。1.28.0 增加[分析步骤的来源缺省单位](#bound-unit)。1.27.0 增加[分析结果语义](#result-semantics)。1.26.1 增加发布计划的状态来源清单及各来源的字段漂移详情。1.26.0 增加[组合分析、共同覆盖与指标能力约束](#combined-analysis)。1.25.1 在两期分析的返回值中保留缺失单位为 `null`。读取 `previous_basis.unit` 和 `current_basis.unit` 时须区分空字符串与 null。1.25.0 增加[多状态边界与复合成员键](#state-identity)。1.24.1 明确 ES 快照续页与游标失效响应头。1.24.0 增加[两期比较与变化分解](#published-change)。1.23.0 增加[按发布读取 PG 汇总与 ES 证据](#analysis-sources)，ES 默认固定分页快照。1.22.0 为[按发布分析](#published-analysis)增加复合身份和多级历史归属，保留原单键请求和轨迹独立可知截止。原有接口支持同一 PG 数据集的多套查询模板和按对象计算耗时。
 
 1. 保留可选的 `query_template` 作为默认模板。在 `query_templates` 中另存最多 16 个同绑定内名称唯一的模板。每项包含 `name`、`fields`、可选 `filters`、`generated_sql` 和 `sql`。名称用 1 至 128 个英文字母、数字、点、下划线或短横线，排除单独的 `.` 和 `..`。模板随绑定一起发布。
 2. 在预览和已发布的 `sql-results` 请求体里加 `"template_name":"newest"` 选择命名模板。省略时只查默认模板。显式空字符串或 null 返回 400，找不到指定模板或缺少默认模板返回 422。普通查询允许确认后的手改 SQL，仍须通过模板校验。
@@ -26,7 +26,46 @@
 | 固定取值后，哪些成员计入合计 | POST /v1/queries/member-sum | [MemberSumRequest](../../testdata/lifecycle/member-sum.json) → [MemberSumResponse](member-sum-response.json) |
 | 一个对象经历了几轮开始和结束 | POST /v1/timeline | [TimelineRequest](../../testdata/lifecycle/request.json) → [History](timeline-response.json) |
 
+<a id="readiness"></a>
+
+**就绪探针。** `GET /readyz` 使用服务数据库角色，排队和查询共用两秒响应预算。超时返回 503 并取消查询，驱动可能仍在清理连接。基础模式检查 `publications` 与 `definition_versions` 的发布读取字段。配置 `WATER_INFRA_URL` 且至少一个调用方具有 `directory` 权限时，还检查 `definitions`、`bindings`、`modules`、`endpoints` 的目录读取字段和权限。空目录可就绪。缺少被检查的表、列、读取权限或数据库超时均返回 503。响应带 `Cache-Control: no-store` 和 `X-Request-ID`。修复后重新探测即可，无需重启 Water。
+
+探针不写数据，不检查写权限、实际项目登记、业务来源或数据完整性。发布前仍要验证实际读写与来源查询。
+
 上表中的三个 POST 操作都由调用方提交观测，不会自动读取 Infra、实验平台或业务表。timeline 和演化任务使用 publication 时才从目录读取已发布定义。查询不会保存数据。响应样例由本地 HTTP 处理器使用表中请求生成。部署旧版本时请先确认已包含对应路由，readyz 不验证接口版本。
+
+<a id="state-identity"></a>
+
+## 状态轴与复合身份
+
+对象可以只写以下前三行。要启用时间线与演化，再声明状态轴和起止边界。仅当需要中间状态时才需要最后一行。
+
+```yaml
+namespace: demo
+subject: item
+identity: [site, id]
+axis: phase
+start: A
+target: B
+states: [A, C, B]
+```
+
+无轴定义应省略 axis、start、target 和 states。显式传空值、传空列表或在 identity、states 中夹入 null 都会导致定义校验失败。无轴定义请求演化或时间线返回 422。states 是允许取值集合，数组顺序不规定迁移路径。多状态演化返回 `interval_states`，其中 start、target 用于核对闭合区间。中间事件保留在 applied 中。不能从窗口初始值推断进入该状态的时刻。
+
+成员汇总的绑定可选 `member_keys` 和 `group_keys`，各为至少两个互异键名的有序数组，未配置的一侧继续使用单键。以下示例中两侧均配置为 `["site","id"]`。已发布查询提交组键和三个时点。
+
+```json
+{
+  "group_key": [{"Name":"site","Value":"HQ"},{"Name":"id","Value":"7"}],
+  "membership_at_us": 10,
+  "sample_at_us": 20,
+  "as_of_us": 30
+}
+```
+
+Console 成员汇总沿用对象编号输入框，复合组填写 `key:[{"Name":"site","Value":"HQ"},{"Name":"id","Value":"7"}]`。此前缀仅用于页面输入。HTTP 只读来源接收 URL 编码后的 group_key JSON 数组，member_keys 与 group_keys 各按键序重复传参。来源快照与调用方试算在顶层带相应键名数组和组键，关系行携带 member_key 和 group_key，取值行携带 member_key。撤回行省略组身份。每一侧只能选一种表示，禁止把同一身份同时写为标量和数组。旧单键仍传 member_id、group_id。无须传递的身份字段及键名数组应省略。显式传入 `null` 时，调用方试算返回 400，读取上游成员快照返回 502。
+
+两期分析的 period.unit 显式填空字符串表示无量纲。两期均如此才可按无量纲比较。缺失或 null 不能证明口径相同。
 
 ## 第一次调用
 
@@ -46,6 +85,42 @@ $history.Rounds
 
 ## 模块与接口目录
 
+<a id="endpoint-type"></a>
+
+### 登记接口时引用已发布类型
+
+1. 在同一项目的定义 YAML 中声明可选属性组。按常规渠道保存、发布，复制返回的 `publication_id`。下面只展示声明部分，保留原有来源绑定。
+
+```yaml
+namespace: demo
+subject: endpoint
+identity: [id]
+property_groups:
+  extras:
+    timeout: {kind: integer, required: true}
+    label: {kind: text}
+```
+
+2. 在工作台「来源目录 → 登记接口」填入类型发布 ID 与属性组 JSON，或向 `POST /v1/projects/{project}/modules/{module}/endpoints` 发送下列请求。替换示例 UUID，生效区间须在模块区间内。
+
+```json
+{
+  "name": "示例接口",
+  "method": "GET",
+  "path": "/sample",
+  "description": "样本",
+  "active_from_us": 0,
+  "type_publication_id": "01234567-0123-0123-0123-012345678901",
+  "attributes": {"extras": {"timeout": "25"}}
+}
+```
+
+3. 用返回的 `id` 查询目录详情。列表和详情返回原发布 ID 与已填写的属性。引用固定到该发布，改名、发布新版或切换生效版本不会改写旧记录。
+4. 每组可整体省略，提供组时须填齐组内必填项。值为字符串，按声明类型及单位校验，零写为 `"0"`。旧客户端可省略两个新增字段。空发布 ID、显式 null、仅传属性、跨项目引用、复合身份声明、未知组或字段及类型错误均返回 400。目录使用一个服务端编号，业务分析的复合身份仍按原声明处理。
+5. 批量导入沿用 OpenAPI 操作元数据，不推断类型或属性。登记响应丢失时先查同模块列表，确认没有落库后再重试。单条 POST 不保证重复提交返回同一编号。
+
+### 通用目录操作
+
 通过 `WATER_INFRA_URL` 配置 Infra 服务的基地址，例如 `http://127.0.0.1:8080`。在 `WATER_CLIENTS` 中为调用方开启 `directory: true`，并将 `scope` 设为 Infra 的原项目 ID。目录写入需要 PostgreSQL 角色能读取及插入 `modules` 和 `endpoints`，以及更新两表的 `name`、`updated_at` 两列。
 
 | 操作 | 路径 |
@@ -59,7 +134,7 @@ $history.Rounds
 
 模块创建传 `name`、`active_from_us`，可选 `active_to_us`。接口创建另传 `method` 和 `path`，可选 `description`。时间使用 Unix 微秒，结束须晚于开始。接口的有效期须完全落在所属模块的有效期内，可与模块同时开始或结束。越界或在有结束时间的模块下登记无结束时间的接口时返回 400。允许在有效期内补录历史接口。创建成功返回 201 和十进制字符串 ID。路径中的模块、接口编号和分页游标 `after_id` 均须为无前导零的正十进制整数，不能含正号，最大值为 `9223372036854775807`。改名仅传 `name`，成功返回 204。
 
-创建前，Water 调用配置地址上的 Infra 项目登记详情，核对返回的项目 ID。登记存在即可创建，部署启用状态不影响目录。Infra 详情返回 404 时，Water 返回 404，其他上游异常返回 503。GET 和 PATCH 直接检查 Water 中的归属。当前 Infra 请求只使用服务器配置的地址，目录客户端的凭据只用于 Water 鉴权。
+创建前，Water 调用配置地址上的 Infra 项目登记详情，核对返回的项目 ID。登记响应必须含唯一、非空且与请求一致的项目编号。重复的 project_id 即使取值相同也返回 503，不写入目录。登记存在即可创建，部署启用状态不影响目录。Infra 详情返回 404 时，Water 返回 404，其他上游异常返回 503。GET 和 PATCH 直接检查 Water 中的归属。当前 Infra 请求只使用服务器配置的地址，目录客户端的凭据只用于 Water 鉴权。
 
 ### 来源草稿与发布
 
@@ -73,7 +148,9 @@ $history.Rounds
 | `GET /publications/{publication}/bindings/{dataset}` | 读取发布的 HTTP 绑定及其 `binding_id` 和 `digest`。 |
 | `GET /publications/{publication}/dataset-bindings/{dataset}` | 读取发布的 PostgreSQL 或 Elasticsearch 绑定及标识和摘要。旧发布仍可按 ID 查询。 |
 
-草稿可提交 `http` 和 `datasets`，同一数据集只能登记一次。后者使用 `dataset`、`adapter`（`postgres` 或 `elasticsearch`）、`source_ref`、`resource_ref`、`version` 和 `fields`。来源与资源填写预登记引用。字段映射必须包含 `project_id`，可同时声明 `module_id` 和 `endpoint_id`。PG 支持统计与模板查询，ES 支持观测分页。项目映射见[项目隔离配置](#project-isolation)。
+**来源配置的空值规则。** 写入时，未配置的可选字段请省略。纯 PG 或 ES 草稿可省略 `http` 或传 `[]`。历史草稿若读到 `http:null`，提交前转换为空数组。显式传入 `elapsed:null`、`unit:null`、`query_template:null` 或 `require_complete:null` 会收到 400。关系上限 `Max:null` 表示无上限，`Max:0` 表示不允许连接。来源登记和请求对象的同一字段只写一次，大小写或转义不同的同名键也会被拒绝。
+
+草稿可提交 `http` 和 `datasets`，同一数据集只能登记一次。数据集名允许 1～128 个英文字母、数字、点、下划线和连字符，禁止单独使用 `.` 或 `..`。例如 `_facts` 可直接用于发布后的查询路径。后者使用 `dataset`、`adapter`（`postgres` 或 `elasticsearch`）、`source_ref`、`resource_ref`、`version` 和 `fields`。来源与资源填写预登记引用。字段映射必须包含 `project_id`，可同时声明 `module_id` 和 `endpoint_id`。PG 支持统计与模板查询，ES 支持观测分页。项目映射见[项目隔离配置](#project-isolation)。
 
 HTTP 绑定每条包含 `dataset`、`service`、`path`、`contract`。一个数据集对应一条绑定，保存时提交完整数组。服务填写已约定的服务引用，路径从站点根目录开始，不带主机或查询串。草稿和当前发布冲突返回 409，声明或绑定不合法返回 422。
 
@@ -89,7 +166,13 @@ HTTP 绑定每条包含 `dataset`、`service`、`path`、`contract`。一个数�
 [{"scope":"mall-project","service":"mall","contract":"observations-v1","url":"http://127.0.0.1:8091/observations/payment"}]
 ```
 
-HTTP 观测页的 `coverage.complete` 为真时，`missing_partitions` 必须省略或为空数组。若两者矛盾，直接读观测返回 502，时间差查询保留另一侧证据，耗时为空。只有配置 `authoritative: true` 的来源才可声明对象不存在。成功返回 `page` 和发布 ID、绑定 ID、绑定摘要、数据集、服务引用及契约版本。未找到项目内发布或绑定返回 404，当前绑定不支持 HTTP 观测时返回 422，已发布绑定没有对应的服务端登记返回 503，上游失败或契约无效返回 502，超过 50 秒查询预算返回 504。选版、读取绑定与业务取数共用这 50 秒。截止后不会从 HTTP 绑定继续查找 ES 绑定。保留旧地址登记才能重读旧发布的来源，来源数据是否仍可按原截止复现由来源契约决定。此接口读取单页规范观测。
+HTTP 观测页可只返回 `snapshot_ref`。如提供 `snapshot_as_of_us`，它必须与请求截止相等且须提供快照引用。非空页还须提供 `observed_max_available_us`，范围在本页记录最大可见时间与请求截止之间。不能单独传最大可见时间。耗时查询连续读取时，快照时间和进度必须保持一致，否则停止并保留已接受的页。
+
+缺失分区列表 `coverage.missing_partitions` 只接受字符串数组。省略可选的快照引用、快照截止、最大可见时间和续页游标时直接去掉字段。上述字段或分区名显式为 `null` 时，直接读取返回 502 和 `field_drift`。
+
+HTTP 观测页的 `coverage.complete` 为真时，`missing_partitions` 必须省略或为空数组。这两种写法在续页时等价。`coverage.watermark_us` 可省略，传入时须为整数，不能传 `null` 或字符串。0 是有效水位，与省略不同。若完整覆盖与缺失分区列表矛盾，直接读观测返回 502，时间差查询保留另一侧证据，耗时为空。只有配置 `authoritative: true` 的来源才可声明对象不存在。成功返回 `page` 和发布 ID、绑定 ID、绑定摘要、数据集、服务引用及契约版本。未找到项目内发布或绑定返回 404，当前绑定不支持 HTTP 观测时返回 422，已发布绑定没有对应的服务端登记返回 503，上游失败或契约无效返回 502，超过 50 秒查询预算返回 504。选版、读取绑定与业务取数共用这 50 秒。截止后不会从 HTTP 绑定继续查找 ES 绑定。保留旧地址登记才能重读旧发布的来源，来源数据是否仍可按原截止复现由来源契约决定。此接口读取单页规范观测。
+
+即使重启时移除了整类来源登记，绑定目录可用时仍保留查询入口。单源查询返回 503 时，发送 `Accept: application/json` 可区分来源未登记（`source_unconfigured`）与目录不可用（`service_unavailable`）。检查当前进程的项目、服务或资源、路径和版本，恢复原登记后按同一发布 ID 重试。耗时查询在缺失侧返回 `source_unconfigured`，保留另一侧证据。PG 与 ES 联合分析以 `partial: true` 和分项 `unavailable` 标记缺口。
 
 ### 查询耗时发布版本
 
@@ -103,7 +186,7 @@ HTTP 观测页的 `coverage.complete` 为真时，`missing_partitions` 必须省
 
 当前定义下的观测、时间差和计数查询在微秒区间（`start_us` 与 `end_us`）和业务日（`day` 与 `time_zone`）中二选一。选用微秒区间时省略 `day` 和 `time_zone`，显式传空串或 `null` 返回 400。草稿时间差试算和指定发布的时间差查询必须明确提交微秒区间与 `as_of_us`，不接受业务日或时区。观测、时间差、PG 统计和 SQL 模板查询的微秒时间字段接受整数（含 `0`），显式 `null` 返回 400。仅在接口允许省略 `as_of_us` 时，缺省值为请求开始时刻。PG 计数可按发布绑定映射填写字符串 `module_id` 和 `endpoint_id`。显式复查继续使用 `/publications/{publication}/...`。
 
-可选分页字段不用时请省略，显式传入 `null` 返回 400。时间差试算和查询不接受分页字段。ES 自动截止模式续页会更新可知截止，显式截止模式需沿用原值。游标绑定项目、对象、窗口、批次大小、字段映射、索引地址和注册来源的 `source_ref`、`resource_ref`、`version`。切换资源或升级到此版后，旧游标返回 400 时请清空游标，从第一页重查。仅切换发布且上述条件不变时可继续翻页。绑定或原始数据变化可能影响跨页结果。
+可选分页字段不用时请省略，显式传入 `null` 返回 400。时间差试算和查询不接受分页字段。[默认 ES 快照](#analysis-sources)固定首次截止。以下仅适用于显式设置 `live_paging:true` 的旧版实时模式。ES 自动截止模式续页会更新可知截止，显式截止模式需沿用原值。游标绑定项目、对象、窗口、批次大小、字段映射、索引地址和注册来源的 `source_ref`、`resource_ref`、`version`。切换资源或升级到此版后，旧游标返回 400 时请清空游标，从第一页重查。仅切换发布且上述条件不变时可继续翻页。绑定或原始数据变化可能影响跨页结果。
 
 ### 对象快照
 
@@ -189,7 +272,7 @@ HTTP 观测页的 `coverage.complete` 为真时，`missing_partitions` 必须省
 
 ### 统计切片与事实分页
 
-现有 PG `counts/{dataset}` 请求支持可选 `outcome`。取值为 `failed`、`succeeded` 或 `unknown`，省略时读取全部结果。汇总、趋势和明细请求中，不使用的选项应省略。显式传入空字符串作为 outcome 或 group_by，或将筛选、分组、分页或布尔选项设为 null，返回 400。趋势允许用 `{"slice":{"channel":null}}` 选择未归属记录。来源须映射 `outcome_known` 与 `outcome_failed`。所有聚合统计均按筛选后的集合计算，页面显示当前筛选。可选 `min_duration_us` 是包含边界的非负整数，要求同时传入 `module_id`、`endpoint_id` 且绑定映射 `duration_us`。缺少对应来源映射时返回 422。
+现有 PG `counts/{dataset}` 请求支持可选 `outcome`。取值为 `failed`、`succeeded` 或 `unknown`，省略时读取全部结果。汇总、趋势和明细请求中，不使用的选项应省略。显式传入空字符串作为 outcome 或 group_by，或将筛选、分组、分页或布尔选项设为 null，返回 400。趋势允许用 `{"slice":{"channel":null}}` 选择未归属记录。按结果筛选时，PG 来源须将 `outcome_known` 与 `outcome_failed` 映射到两个不同的布尔列。可选的 `outcome_raw` 须另用一列。纯计数可省略这三项。旧统计绑定若混用列，须修正后重新发布。所有聚合统计均按筛选后的集合计算，页面显示当前筛选。可选 `min_duration_us` 是包含边界的非负整数，要求同时传入 `module_id`、`endpoint_id` 且绑定映射 `duration_us`。缺少对应来源映射时返回 422。
 
 需要按同一条件读取事实时，为该 PG 资源在 `WATER_PG_SOURCES` 配置 `"details":true`，并在发布绑定中将 `record_id` 映射到来源在项目内唯一的非空记录键。Water 在统计响应中返回 `details_supported:true`。随后可调用 `POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}/details`。请求使用相同的窗口与筛选字段，再加 `page`（从 1 开始）和 `page_size`（1 至 200）。结果包含本次发布、数据集、事实记录，以及 `has_more`。OpenAPI 1.16.0 起每页都返回 `start_us`、`end_us`、`as_of_us` 和 `queried_at_us`。前两项为左闭右开的发生窗口，后两项分别为可知截止和本次请求开始时间，单位均为 Unix 微秒。排序依次按发生时间和来源记录键倒序，查询每次按当时生效的发布和可见数据重新执行。相对业务日也在每次请求重新解析。连续翻页可能看到新补入的记录。
 
@@ -345,7 +428,8 @@ go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -public
 
 - `object_absent`、`object_unknown`、`missing_observation` 分别核对来源的存在性声明、空页及有效成员。来源明确否认对象存在时，不能同时返回记录或后续游标。
 - `additional_pages` 必须有下一页游标。`incomplete_coverage` 必须给出覆盖不全标志和说明。收到的页均须有绑定标识、摘要、对象和可核对的时间范围。
-- `conflicting_revision` 与 `ambiguous_observation` 按最高可见修订分别核对同一记录内容冲突、多个有效记录。重复投递同一修订不会增加有效候选数，旧修订不能覆盖更正或撤回。
+- `conflicting_revision` 表示同一记录的某个可见修订有相互矛盾的计算依据。后续更正或撤回不会掩盖旧版冲突。PG 在筛选窗口前发现冲突时，该侧可以没有证据页，不能据此独立复算。
+- 当各版内容一致时，每条记录只取最高可见修订。重复投递不增加候选数，旧版不覆盖更正或撤回。仍有多个有效记录时返回 `ambiguous_observation`。
 - `source_timeout`、`source_failed`、`source_unconfigured`、`binding_unavailable` 和 `page_snapshot_changed` 只能核对错误声明与已返回的证据。返回 `page_snapshot_changed` 或带观测页的 `source_failed` 时，还须保留 1 至 2 个已接受页的计数、原快照引用、待查游标及完整覆盖声明。首个来源页读取失败时可省略观测页，已读页数须为零。工具不访问上游，无法证明故障原因或来源没有漏报记录。
 
 **按来源与发布版本复核**
@@ -365,12 +449,41 @@ go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -public
 
 - Go、Java、TypeScript 调用方可根据契约生成自己的 DTO。当前没有单独发布的 SDK。请勿依赖 Water 的 internal 包。
 - 工作台前端经受信任的后端调用，服务令牌留在服务端。远程连接使用 HTTPS。调用方负责任务授权和来源隔离，发送前移除凭据与无关敏感字段。
+- 公共 JSON 请求和 HTTP 观测响应须为单份 UTF-8 文档，最多嵌套 100 层。每个对象的字段名在转义解码、忽略大小写后须唯一，包括嵌套对象和映射键。同名字段不能靠排列顺序选择值。重复的数组元素不受此限制。请求不合法时停止处理，来源响应不合法时不能据此认定对象不存在或覆盖完整。
 - 所有 POST 使用 Authorization 请求头，值为 `Bearer <token>`。提交单个 JSON 对象，正文最多 1 MiB，不接受未知字段、SQL 或额外 JSON。两种查询使用带时区的 RFC 3339 字符串，演化任务使用 Unix 微秒整数。请求按样例拼写，响应按原始键名解析。
 - 文档描述推荐发送的完整结构。Go 解码器可能接受省略值或大小写变体，跨语言调用不要依赖这些宽松行为。
 
 ## 失败处理
 
-先读 HTTP 状态码。成功查询返回 JSON，默认错误为纯文本。明确发送 `Accept: application/json` 时，已匹配接口的应用错误返回 ErrorResponse，例如 `{"status":403,"code":"forbidden","message":"forbidden"}`。status 是 HTTP 状态，code 是状态对应的英文标识，message 仅供排查。未匹配路由、405 和网关错误可能仍为纯文本。
+### 历史轨迹诊断
+
+`POST /v1/timeline` 保留原 HTTP 状态和正文结构。旧客户端遇到未知错误码按 HTTP 状态处理。发送 `Accept: application/json` 可获取以下 JSON。默认纯文本在轨迹诊断前显示同一错误码。CLI 的 `water query --mode timeline` 将请求编号和服务端诊断写到标准错误，失败时标准输出为空。
+
+```json
+{"status":422,"code":"timeline_revision_conflict","message":"events[0] 与 events[2]：同一事件的同一修订内容不一致，请先核对并纠正来源中的冲突记录。仅追加更高的 revision 不能消除已有冲突。"}
+```
+
+下标从 0 开始，指向提交时的数组，排序、过滤和重放不会改变定位。排查时保留响应头 `X-Request-ID`，不要记录原始业务值和凭据。
+
+| HTTP | code | 如何处理 |
+|---|---|---|
+| 400 | `timeline_request_invalid` | 核对 JSON、时间格式和请求大小 |
+| 400 | `timeline_definition_selection_invalid`、`timeline_definition_too_large` | 只传定义或发布编号。内联定义最多 16 KiB |
+| 400、404 | `timeline_publication_invalid`、`timeline_publication_not_found` | 分别检查 UUID 和项目范围 |
+| 400、422 | `timeline_cutoff_invalid` | 核对可知截止的整数微秒与有效时点 |
+| 422 | `timeline_definition_invalid`、`timeline_axis_missing` | 检查 YAML 及起止状态声明 |
+| 422 | `timeline_identity_invalid`、`timeline_at_missing` | 检查对象键和现场时点 |
+| 422 | `timeline_event_id_missing`、`timeline_revision_invalid` | 补齐稳定编号和正整数修订 |
+| 422 | `timeline_occurrence_missing`、`timeline_availability_missing` | 分别补齐发生时间和可见时间 |
+| 422 | `timeline_revision_conflict` | 同编号同修订存在不同载荷，先核对并纠正来源记录，追加更高修订不能消除已有冲突 |
+| 422 | `timeline_sequence_ambiguous` | 同刻同序，按来源证据确定顺序，不按数组位置补序 |
+| 422 | `timeline_state_unknown` | 核对事件状态与定义的允许集合 |
+| 422 | `timeline_observations_invalid` | 未分类的轨迹输入问题，按请求编号排查 |
+| 503、504 | `timeline_definition_unavailable`、`timeline_definition_timeout` | 分别检查存储可用性及读取耗时，恢复后再查 |
+
+### 通用错误处理
+
+先读 HTTP 状态码。成功查询返回 JSON，默认错误为纯文本。明确发送 `Accept: application/json` 时，已匹配接口的应用错误返回 ErrorResponse，例如 `{"status":403,"code":"forbidden","message":"forbidden"}`。status 是 HTTP 状态，code 是供程序判断的错误标识，同一状态可有多个原因。message 仅供排查，不按文案做分支。未匹配路由、405 和网关错误可能仍为纯文本。
 
 | 状态 | 排查与处理 |
 |---|---|
@@ -466,7 +579,7 @@ Invoke-RestMethod "$base/v1/queries" -Method Post -Headers $headers -ContentType
 
 更正针对同一条观测，不能把 10:45 当成一次从 80 元到 79.99 元的调价。样例约定 `TypeCode=cny_fen`，`Text` 为整数分的字符串。Water 保留原文，不会自动校验币种、转换小数或计算差额。两次采样之间的完整价格路径仍然未知。
 
-另一个独立场景中，来源明确给出两次调价 `10000 → 8000 → 7999`，分别使用 sale、adjust 两个事件 ID。Yi 可按状态标识接续两步。Water 现有演化任务只接受定义的 start 和 target 两个状态，声明 10000 和 8000 后，第三档 7999 会返回 HTTP 422，错误码为 `invalid_input`，指向 adjust。多档价格观测走查询接口，不能把价格样本直接交给演化任务。
+另一个独立场景中，来源明确给出两次调价 `10000 → 8000 → 7999`，分别使用 sale、adjust 两个事件 ID。Yi 可按状态标识接续两步。未声明 states 时，Water 演化任务只接受定义的 start 和 target 两个状态，声明 10000 和 8000 后，第三档 7999 会返回 HTTP 422，错误码为 `invalid_input`，指向 adjust。多档价格观测走查询接口，不能把价格样本直接交给演化任务。
 
 复核命令为 `go test -count=1 -v ./internal/transport ./internal/adapter/yi -run '^(TestPriceAsOf|TestPriceAxisBoundary|TestYiThreeStateIDs)$'`。
 
@@ -513,6 +626,8 @@ $run = Invoke-RestMethod $url -Headers $headers
 - 异步提交读取入参后，定义解析和受理检查共用 5 秒。受理检查超时返回 504，不新增任务或占用新键。真正的权限拒绝仍返回 403。若无法确认服务端是否已受理，保留原键和原输入重试。
 - 受理返回 HTTP 202、`{"run_id":"…"}` 和指向状态接口的 `Location`。202 只表示受理。提交连接断开后任务仍会执行。丢失回执时复用原键和原输入。同客户端同项目下，保留期内返回原 ID。换输入仍用旧键返回 409。要刷新或重试失败任务，使用新键。
 - `GET /v1/runs/{id}` 返回 `run_id` 和 `state`。在 `queued` 或 `running` 时稍后再查。`succeeded` 附带 `result`，与同步成功响应结构相同。`failed` 附带 `problem`。`cancelled`、`timed_out` 均无结果。查询不重跑演化。
+- 多实例共用 PostgreSQL 也只在各自进程内保留回执和幂等键。轮询、取消及同键重试应路由回受理实例。在其他实例收到 404 不代表原任务已停止。确认原实例已退出后，如需重算请显式提交并记录新 ID。只有输入和来源版本一致时才可对照重算结果。
+- 查询或取消任务时，访问检查超过 5 秒返回 504。此时不能确认任务状态，不视为任务过期或取消成功。先用原 ID 查询，不重新提交。任务过期、服务重启后原 ID 不可用，或当前调用方无权查看该任务时返回 404。
 - `POST /v1/runs/{id}/cancel` 返回当前快照。取消已结束任务不会改变终态。任务从受理起最多 5 分钟，包含排队。Yi 已开始的计算返回后才能释放执行槽。
 - 查询和取消必须由原客户端在原范围内发起，仍需演化权限。发布和来源访问会再次校验。取回时任务不可用、无权读取、已清理或进程重启均返回 404。未认证返回 401，缺演化权限返回 403。
 - 异步来源要求 PostgreSQL 普通表或分区表，当前角色需有 schema 的 USAGE 和整表 SELECT，且不能对该角色启用行级过滤。不符合条件的异步提交返回 403。下文的授权视图适用于同步调用。异步模式不要求扩大数据库权限。
@@ -681,3 +796,220 @@ Get-Content -Raw testdata/lifecycle/property-history.json | go run ./cmd/water q
 先校验方向、连通性和终点，再连同绑定发布。每条路径最多 16 步，每个绑定最多 64 条边、32 条候选路径。一条候选自动采用。多条未选时先返回 HTTP 409 和 `code=path_required`、choices、binding_digest，尚未请求来源。工作台选择路径后重新查询。CLI 在原有四个参数之外传 `"relationship_path":["viewer"]`。未选路径时省略该字段。显式传入 `null`、空数组、超过 16 步或方向名不符合 `^[A-Za-z0-9._-]{1,128}$` 返回 400。格式合法但未绑定或逆向误用返回 422。
 
 来源按顺序接收重复的 direction 参数，负责按指定路径生成成员快照，并在快照顶层回显完整 relationship_path。丢失或次序不符返回 502。Water 成功响应同时带路径和绑定摘要。未声明 routing 的旧绑定保持原行为。这里没有跨源自动 JOIN。
+
+<a id="published-analysis"></a>
+
+## 按发布分析 · OpenAPI 1.28.0
+
+<a id="bound-unit"></a>
+
+### 数值来源的缺省单位
+
+在发布计划的 `sum`、`average` 或 `scope_total` 步骤上声明可选字段 `bound_unit`。下例将未标单位的耗时按秒读取，按毫秒输出。
+
+```json
+{"id":"mean","op":"average","property":"elapsed","type":"duration","kind":"duration","unit":"ms","bound_unit":"s"}
+```
+
+- 记录自带单位优先。来源需要沿用缺省单位时省略 `Unit`。单独查询 HTTP 分析时，观测值显式传 `"Unit":null` 返回 502 和 `field_drift`，不会按计划单位继续计算。两期对比的 `periods.*.unit:null` 仍表示该期单位未知。记录没有单位且计划也未声明缺省单位时，有单位的目标度量记为缺口，旧计划同样处理。缺省单位无法填补空值或缺字段。
+- 时长允许 `us`、`ms`、`s`、`min`、`h` 间换算。整数和十进制数的缺省单位必须与目标单位相同。两期分组贡献按原步骤读取单位。
+- 状态和去重步骤不接受非空缺省单位。已声明为对象身份或成员键的字段不能作为数值聚合属性。旧计划若对这些字段做算术，需改用实际数值属性并重新发布。
+
+<a id="result-semantics"></a>
+
+### 读取计算结果语义
+
+单来源读取 `report`，组合读取 `analysis.report`。保留外层项目、发布 ID、数据集、绑定 ID 与摘要，它们共同定位本次使用的定义和映射。`report.subject` 给出命名空间、对象类型和有序身份键。所有步骤共享这个对象。老版本响应可能没有这些新增字段，不要根据数值存在就推断允许继续计算。
+
+先区分三个范围。组合响应的 `partial` 表示顶层分项是否有读取失败。分析报告的 `complete` 表示所需来源、原周期和时间依据是否齐备。单步的 `semantics.coverage` 表示该步实际范围的覆盖。分项读取成功后仍要检查报告与步骤。
+
+例如来源交齐两行，其中一行金额无效，报告可为 `complete: true`，求和仍返回 `incomplete_measure` 和 `measure.Complete: false`。反过来，其他范围的合计缺少时间，报告可为 `complete: false`，目标范围合计仍能得到已核实的数值。界面应分别说明来源覆盖和步骤限制。按 `total_for` 精确匹配请求对象，不能把所有非空合计当作该对象的证据。
+
+1. 读取 `steps[].semantics`。`at_us` 为现场时点，`as_of_us` 为可知截止，`time_zone` 为计划时区。按时间筛选的步骤还返回 `time_role`。状态、关系和轨迹按现场时点读取，不虚构统计窗口。
+2. `metric` 为有声明的属性名，`unit` 为步骤单位。去重使用 count，比率为无量纲，比较和贡献使用本期单位。`basis` 保留来源报告的周期依据与版本，转换规则版本见 `comparison.applied.version`。普通求和没有来源周期版本时沿用外层发布身份。周期求和缺失整份来源依据时省略 `basis`，不能用发布版本代替缺失的口径版本。
+3. `windows` 是实际左闭右开范围。比率和比较按输入顺序给出两个范围，分解继承比较范围。例如两期各 5 微秒，本期只覆盖前 3 微秒，实际比较 [0,3) 和 [5,8)。此时整期 `basis.complete` 可为 false，共同范围的 `semantics.coverage` 可为 complete。
+4. `record_refs` 是当前报告 `records` 的零基下标，表示参与选样的记录，属性无效的样本仍可用于核对缺口。派生步骤沿 `input_refs` 查找上游 `output_ref`。状态、轨迹和关系查看原有 state、history、relations 和 relation_path。留存时保留整份响应，不能跨报告使用下标。已执行的比率和比较若因输入覆盖不全无法计算，覆盖仍标为 `incomplete`。来源明确声明覆盖不足时，已执行的关系和轨迹步骤保留具体原因及 `incomplete`。跳过的步骤标为 `unknown`。
+5. `coverage` 取 complete、incomplete 或 unknown，分别表示步骤覆盖已确认、存在缺口或未确认。`available` 表示步骤可供依赖检查，`can_derive` 表示有可用于数值运算的结果。仍须遵守算子、单位和窗口限制。例如覆盖检查成功时前者为真、后者为假。暂计值两者均为假。查看同一步的 `reason`、`skipped` 和 `missing_optional` 定位限制。
+
+<a id="combined-analysis"></a>
+
+### 同一发布下组合 HTTP、PG 和 ES
+
+使用 HTTP 分析数据集作为主路径，例如 `POST /v1/projects/P/publications/{publication}/analysis/population`。在原 HTTP 分析请求中按需增加 `aggregate_dataset` 或 `evidence_dataset`，两者可同时提供。
+
+```json
+{
+  "object_id": "R",
+  "start_us": 0,
+  "end_us": 10,
+  "at_us": 2,
+  "as_of_us": 3,
+  "aggregate_dataset": "requests",
+  "evidence_dataset": "attempts",
+  "page_size": 2
+}
+```
+
+1. 三个数据集须互异且属于同一项目和同一发布。先验证绑定种类和对象身份，再并行读取。仅 ES 支持 page_size。主对象为复合键时可附带 PG，暂不支持附带只接受单键的 ES。
+2. 三方共用左闭右开的发生窗口和包含端点的可知截止。HTTP 按发布的时间角色与现场时点计算，PG 统计项目范围，ES 提供对象证据。三者没有共同事务，也不能据此认定统计粒度相同。
+3. 组合响应分别读取 `analysis.report`、`aggregate.count` 和 `evidence.page`。每一部分带数据集、绑定 ID、摘要和状态。超时为 timeout，回显不符或来源不可用为 unavailable。任一主读取失败时 partial 为 true，保留成功部分。仍须检查各部分的覆盖，partial 为 false 不保证数据齐全。组合查询共用请求截止。已完成的分项保留，超时分项仍返回数据集和绑定标识，迟到结果不补写到本次响应。原请求重试时重新读取。HTTP 单独查询继续使用顶层 report。
+4. 在发布的 analysis 中可声明 `"time_zone":"Asia/Shanghai"` 和 `"metric_capabilities":[{"property":"price","operations":["sum","compare","decompose"],"additive":true}]`。省略能力表时沿用原计划校验。显式声明后，每项数值属性运算均须列入允许范围。非可加量只能授权 average。比率用两项合计重算，两个基础属性都须允许 ratio，禁止拿均值代替合计。分解要求允许 compare、decompose 且两期来源均声明可加。
+5. 两期按 Unix 微秒等长切分，默认时区 UTC。来源的 periods.previous 和 periods.current 可分别提供 `covered_until_us`，表示从该期起点连续覆盖到该位置之前。仅依据有保证的连续覆盖，不能拿最后一条记录时间代替。快照须完整交付所声明的数据，时间角色、时区须匹配。非严格模式下，两期按较短的已覆盖时长取数，结果步骤标明实际起止，完整报告仍标明原窗口覆盖不全。严格模式、没有共同覆盖或窗口不等长时不输出跨期变化。例如请求 [0,10)，上期完整、本期覆盖至 8，则实际比较 [0,3) 和 [5,8)。
+
+<a id="analysis-sources"></a>
+
+### PG 汇总和 ES 证据
+
+调用 `POST /v1/projects/{project}/publications/{publication}/analysis/{dataset}`，使用对应项目的 queries 能力。路径中的数据集由已发布绑定决定。下例以 PG 数据集 `requests` 为主，同时读取同一发布下的 ES 数据集 `attempts`。
+
+```json
+{"start_us":0,"end_us":10,"as_of_us":3,"evidence_dataset":"attempts","object_id":"R","page_size":2}
+```
+
+- PG 按项目和发生窗口 `[start_us,end_us)` 统计，可见截止含端点。只取 PG 时省略后三个字段。可传 `require_complete` 要求 PG 完整覆盖。对象编号仅约束 ES，不能用明细条数推算 PG 总量。
+- 只取 ES 时直接把路径数据集换成 `attempts`，移除 `evidence_dataset`。页长默认 20，可选 1～200。两类来源均不接收 HTTP 专用的现场时点、时间角色或复合键。
+- 项目和绑定校验通过后，按请求返回 `aggregate` 和/或 `evidence`。各自包含数据集、绑定 ID、摘要和 `status`。读取成功为 `ok`，分别看 `count`、`statistics`、`coverage` 或 `page`。超时为 `timeout`，其他读取失败为 `unavailable`。读取失败仍返回 HTTP 200 和 `partial:true`，失败侧没有数值或观测页。读取成功与窗口是否齐全分别判断。两侧没有共享数据库事务。
+- 把 `evidence.page.next_cursor` 作为 `cursor` 传到同发布的 `POST /v1/projects/{project}/publications/{publication}/observations/attempts`，带上相同对象、窗口和截止。快照续页省略页长时沿用首次批次，显式页长必须一致。续页省略 `evidence_dataset`。续页只读 ES。
+
+**ES 部署与续页**　注册索引默认使用 [Elasticsearch PIT](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results)。接入前核对代理允许索引下的 POST 打开快照、根路径 POST 搜索与 DELETE 关闭快照。失败时不会自动改查实时索引。老服务可在资源登记中显式加 `"live_paging":true` 保留旧行为，此时不保证跨页一致性。
+
+每个资源每进程最多保留 256 个待续读游标，单次使用，续页间隔小于一分钟。多实例需要保持同一实例。末页或读失败会尝试关闭快照，放弃翻页由 ES 自动过期。游标失效、实例重启、发布变化或查询范围不匹配时收到 400 和 `Water-Cursor-Action: restart-query`，清空已有页并从首页重查。超时或丢失响应也应重查。续页首条与上一页预读记录的摘要不一致时同样要求重查。重新发起查询才会看到新插入或更正的记录。
+
+`snapshot_ref` 是本次快照的公开引用。续页固定 `snapshot_as_of_us` 和首查命中记录的最大可见时间 `observed_max_available_us`，无命中时省略后者。该值无法证明上游已经交齐数据，窗口覆盖仍标记为未确认。
+
+### HTTP 分析快照
+
+### 配置和发布
+
+在 `WATER_HTTP_SOURCES` 中为只读来源开启 `"analysis":true`。为单键或复合键定义保存 HTTP 绑定，项目、服务、路径与契约必须匹配服务注册。以下是 `http` 数组中的一项。沿用现有草稿保存及发布操作。变更计划后需重新发布，旧发布仍按当时的绑定读取。
+
+```json
+{
+  "dataset":"population","service":"meter","path":"/read","contract":"v1",
+  "analysis":{
+    "time_roles":["start","finish"],
+    "steps":[
+      {"id":"total","op":"sum","property":"price","type":"money","kind":"decimal","unit":"USD"},
+      {"id":"mean","op":"average","property":"price","type":"money","kind":"decimal","unit":"USD"},
+      {"id":"people","op":"distinct"},
+      {"id":"share","op":"ratio","inputs":["mean","total"],"requires":"total"}
+    ]
+  }
+}
+```
+
+### 调用
+
+`POST /v1/projects/{project}/publications/{publication}/analysis/{dataset}`，或在设置 `WATER_BASE_URL` 与 `WATER_TOKEN` 后执行 `water query --mode analysis PROJECT PUBLICATION DATASET`，从标准输入读取同一份 JSON。需要对应项目的 queries 能力，含 timeline 步骤还需 timeline 能力。
+
+```json
+{"object_id":"G","start_us":0,"end_us":10,"at_us":9,"as_of_us":20,"time_role":"finish"}
+```
+
+- 整数时间为 Unix 微秒。`[start_us,end_us)` 按选定时间角色筛选数值样本。`at_us` 是状态、关系和轨迹的现场时间，`as_of_us` 是可见截止，等于截止的修订可见。先选可见修订，再按现场或窗口筛选。撤回和移动到窗外的新修订不会让旧记录复活。
+- 多个时间角色且未指定 `default_role` 时，省略角色返回 409 及 choices。未声明的角色返回 422。两者均不访问外部来源。请求可通过 `require_complete` 加严数值完整性，不能放宽发布要求。
+- `report.request` 回显实际条件，`records` 保存入选行，`steps` 依次给出声明、数值或证据、原因与跳过状态。数值是精确有理数字符串，例为 `"5/2"`。空值不等于零。每份结果同时返回发布 ID、绑定 ID、摘要、服务和契约版本。
+- 原有 `POST /v1/timeline` 仍接收调用方事件。保留 RFC 3339 的 `at`，可另传整数 `as_of_us`，省略时两者使用同一时刻，显式传 null 被拒绝。传入独立截止时响应回显该字段。
+
+### 只读来源实现
+
+Water 在登记路径上发起 GET。参数为 `view=analysis`、`project_id`、`dataset`、`contract`、`binding_digest` 和上例六个查询字段。来源按实际请求回显以下字段，`binding_digest` 须替换为收到的绑定摘要。每个来源每次请求最多读取一次，响应体上限 1 MiB。不能截断后声称覆盖完整。不得在送回修订前按旧事件时间提前丢掉后续更正和撤销。
+
+```json
+{
+  "project_id":"demo","dataset":"population","contract":"v1","binding_digest":"REPLACE_WITH_REQUEST_DIGEST",
+  "request":{"object_id":"G","start_us":0,"end_us":10,"at_us":9,"as_of_us":20,"time_role":"finish"},
+  "complete":true,
+  "rows":[{"source":"meter","record_id":"a","revision":1,"available_at_us":20,
+           "times_us":{"finish":9},"entity_id":"A","group":"west",
+           "values":{"price":{"TypeCode":"money","Text":"2.5","Unit":"USD"}}}]
+}
+```
+
+选定的时间角色在 `times_us` 中缺失或为 `null` 时，该行计入 `missing_role_time`，不参与数值计算。整数 0 表示 Unix 纪元。只检查最高可见且未撤回的修订，缺时间不回退到旧修订。未选角色的空值不影响本次计算。仅当最高可见、未撤回的修订中 `times_us` 格式错误时，才报告 `rows.times_us` 字段异常。同一修订的内容冲突仍会拒绝整个快照。
+
+上例的求和与平均均为 `"5/2"`，去重人数和比率均为 `"1"`。可见行的 `source` 和 `record_id` 须非空且首尾无空白。同一来源及记录编号只取可见的最高修订。同修订内容冲突会拒绝整份快照。状态按声明类型比较，普通数值的等价写法不产生跨来源分歧，证据保留原文。显式空值可以省略单位，提供单位时须与声明一致。对象键名和键值不得为空或在首尾带空白。数值按声明类型和单位处理。不同记录仍可属于同一个去重身份。未返回必要集合与显式空数组不同。
+
+### 组合规则与证据
+
+1. 每份计划最多 16 步、16 个时间角色。步骤 ID 唯一，`inputs` 和 `requires` 只能引用之前的步骤。requires 和 required_evidence 引用的观测集合缺失时，取证步骤报告 missing_evidence，依赖步骤跳过，独立计算继续。前置条件缺失时标记 `prerequisite_unavailable`。步骤声明 `stop_on_gap:true` 时遇到缺口即停止，后续标记 `stopped`。不运行用户脚本。
+2. `sum`、`average`、`distinct`、`scope_total` 需要 rows。普通行参与求和和平均。distinct 按 entity_id 跨组取并集，同时返回各组去重值。ratio 按 inputs 顺序相除，要求两个已完成数值类型和单位相同，分母为零时不输出数值。周期比率还要求两个操作数实际参与计算的起止时间完全相同，否则返回 `window_mismatch`。口径不符的周期求和返回 `basis_mismatch`，仅在比较证据中保留原值。引用该求和的比率返回 `operand_unavailable`，不得据此进行数值分支判断。覆盖不全时不从暂计值派生比率。严格模式同时省略分组去重值并将总值置为 null。
+3. 单跳兼容模式下，`relations` 与 `scope_total` 使用计划中的 `relation.Forward` 和 `relation.Inverse`，每个方向声明 Name、Namespace、TypeCode、Min 和可选 Max。来源返回 `links`，使用 [Link](../../internal/core/observation/relation.go) 的事实结构和可选 RFC 3339 失效时间 Until。无失效时间时省略 `Until`。上游显式传 `Until:null` 或事件 `Sequence:null` 会触发 `field_drift`，序号 0 仍有效。直接调用 `/v1/timeline` 传空序号返回 400 和 `timeline_request_invalid`。按发生时刻起含、失效时刻止不含匹配，核对双向基数。带 `total_for` 的行只用于对应范围的来源合计。普通行省略该字段。显式传 `null`，或可见行传入空字符串、首尾带空白的范围，均触发 `field_drift`。目标合计缺失、重复或关系不确定时保留记录并说明原因，不相加子组合计。
+4. `state` 需要 `facts`，格式见 [Fact](../../internal/core/observation/fact.go)。声明 property、type、kind、可选 unit 与 authority。可在计划中设置 `state_sources`，最多额外引用同发布下三个已开启分析读取能力、没有自身分析计划的 HTTP 数据集。启用多数据集时，每条可见事实的 `source` 必须等于所属数据集名，`id` 和 `evidence_ref` 均非空且首尾无空白。缺少可知时间时无法选版。定位异常可查看 `facts.source`、`facts.id`、`facts.evidence_ref`、`facts.subject` 或 `facts.available_at`。来源分歧保留各方证据。report.declared_state_sources 按发布顺序列出附加数据集，未配置时省略。响应的 state_sources 与清单一一对应，名称不得重复。类型不符时该项返回 unavailable 和 drift，其他独立数值仍可用。state_sources 逐项给出 dataset、binding_id、binding_digest 和 status（complete、partial、timeout 或 unavailable）。组合读取中出现字段漂移时，对应来源返回 unavailable 和 drift，其他来源仍独立返回。次来源超时或不可用时 state 不返回推定值，独立数值仍可查看。附加数据集混入其他对象或无效事实时整批隔离。选中的状态值不符合发布类型或单位时，该来源返回 unavailable，查看 drift.field 为 facts.value 的详情。主来源读取失败或返回其他数据集的可见事实时返回 502，整体请求超时返回 504。
+   - HTTP 分析先检查整个响应的 JSON 结构和重复键，再按 `available_at` 选择不晚于可知截止的事实。缺失或无法解析的可知时间报 `facts.available_at`。未来事实暂不校验其余字段内容。可见状态值须区分漏传文本和空文本。非空值必须提供 `Text`，文本类型允许 `"Text":""`。显式空值使用 `"Null":true`，此时 `Text` 可省略或为空字符串。仅传 `TypeCode` 会触发 `facts.value` 字段异常。撤回记录应省略值和关系目标。状态属性名、修订、发生时间及撤回标记异常分别查看 `facts.name`、`facts.revision`、`facts.occurred_at` 和 `facts.retracted`。
+   - 每个辅助来源的读取、校验和合并共用 10 秒预算，仍受整体请求 50 秒时限约束。单个辅助来源超时后，已接收的其他来源证据保留，剩余来源在整体时限内继续读取。整体取消后停止后续读取。
+   - 多来源分析先校验主快照。主来源的可见事实发生同版冲突时，单源请求返回 502 和 `field_drift`，字段为 `facts.revision`，不再请求辅助来源。同一错误出现在辅助来源时，该数据集标为 `unavailable`，独立计数和其他来源证据保留。不同记录在同一时刻出现状态分歧时，按权威规则处理。若权威来源本身有同刻分歧，保留冲突证据，状态值为空。
+   - 主来源成功返回快照但漏传 `facts` 时，按步骤依赖处理。状态为可选证据时，状态步骤报告 `missing_evidence`，使用方通过 `missing_optional` 查看缺口。即使附加来源提供有效事实，也只保留证据，不填入状态值。明确返回 `facts: []` 表示该来源没有事实，可结合其他完整来源取值。
+   - 附加来源漏传 `facts` 或 `complete` 时，该项返回 `unavailable`，`drift.field` 指明缺失字段。附加来源读取单独超时则返回 `timeout`。这两种情况下，独立且证据完整的计算仍可继续。
+5. `timeline` 需要 `events`，格式沿用 [事件样本](../../testdata/lifecycle/request.json)，必须属于查询对象。提供截至现场时点的完整相关历史，不得仅取数值窗口内的事件。各步骤的证据来源及手算反例见[测试](../../internal/workflow/run_test.go)。
+
+<a id="published-change"></a>
+
+### 两期比较与变化分解
+
+沿用 HTTP 分析入口。把以下计划写入 HTTP 绑定的 `analysis` 后发布，调用者仍只提交对象、时间与可知截止。每个步骤 ID 也是输出引用，只能引用前面的步骤。示例的 `price` 是可加金额。
+
+```json
+{
+  "time_roles":["finish"],"default_role":"finish",
+  "steps":[
+    {"id":"covered","op":"coverage"},
+    {"id":"a","op":"sum","property":"price","type":"money","kind":"decimal","unit":"cent","period":"previous"},
+    {"id":"b","op":"sum","property":"price","type":"money","kind":"decimal","unit":"USD","period":"current"},
+    {"id":"change","op":"compare","inputs":["a","b"],"required_evidence":["covered"],
+     "conversion":{"version":"v3","metric":"price","grain":"item","from_version":"v1","to_version":"v2","numerator":1,"denominator":100}},
+    {"id":"groups","op":"decompose","inputs":["change"]}
+  ]
+}
+```
+
+来源在快照顶层增加 `periods`。下例的发生窗口为 `[0,10)`，两期分别为 `[0,5)`、`[5,10)`。行仍通过 `times_us.finish` 入窗，用 `group` 声明分组。来源应按发布摘要识别所需指标。
+
+```json
+{
+  "previous":{"metric":"price","version":"v1","unit":"cent","grain":"item","members":"all","identity":"id","dedup_key":"latest_revision","dimension":"region","time_anchor":"finish","time_zone":"UTC","maturity":"final","complete":true,"additive":true},
+  "current":{"metric":"price","version":"v2","unit":"USD","grain":"item","members":"all","identity":"id","dedup_key":"latest_revision","dimension":"region","time_anchor":"finish","time_zone":"UTC","maturity":"final","complete":true,"additive":true}
+}
+```
+
+1. 当前支持一个快照中的同一指标，按 Unix 微秒等长切成相邻两期，要求来源时区与计划声明一致，默认 UTC。奇数跨度阻断比较。只解码已发布计划引用的周期，整个响应仍须是无重复键的合法 JSON。只查本期时，上期水位错误不影响本期。两期比较仍核验双方。可省略水位，传入 `covered_until_us` 时须使用整数并明确提供该期的布尔值 `complete`。水位为 `null`、字符串或缺少配套声明时，单源查询返回 502 和 `field_drift`，查看 `periods.current.covered_until_us`、`periods.previous.complete` 等字段定位来源问题。水位越界或晚于可知截止时指向该期的 `covered_until_us`，水位与完整声明不一致时指向该期的 `complete`。单独周期求和也核对指标、单位、时间角色、时区、选版和成熟度，并要求版本、粒度、成员范围、身份和维度声明非空白。缺项或不匹配时返回 basis_mismatch 且不输出值。比较直接依赖的覆盖检查只检查两期的共同范围，独立整期求和缺口仍计入整体报告。只接受最终成熟、按最新修订选版的同粒度数据。缺失依据时查看 `comparison.issues`、两期原值和步骤的 `reason`。
+2. 只允许按发布步骤中声明的源、目标单位和版本做正有理数缩放。先校验成员、身份、维度、粒度、覆盖与时间锚点等条件。条件不符时不写入已应用规则或转换值。500 cent 与 7 USD 返回 `previous="500"`、`converted="5"`、`current="7"`、`delta="2"`、`percent="40"` 和 `applied.version="v3"`。基期为零时无百分比。
+3. 分解只接受可比的两期求和且两期都声明可加。逐期检查成员唯一归组和全量归属，使用精确分数核对两期总额和净差额。未归组或重叠时保留总变化并拒绝分解。净差额为零时省略 `share`。分组差额不能证明原因。
+4. 步骤可加 `"when":{"ref":"change","test":"positive"}`。支持 `available`、`missing` 以及数值的 `positive`、`negative`、`zero`。条件不成立仅跳过该步骤，返回 `condition_false`，不会触发该步的 `stop_on_gap`。条件或前置依赖引用的步骤缺少集合时，取证步骤可返回 `missing_evidence`。此时若尚未停止，`when.test=missing` 分支可以执行。已停止或跳过的步骤无需提供其专用集合，报告的来源覆盖仍按整份计划判断。已执行的独立步骤若缺少必需集合，仍拒绝快照。`required_evidence` 引用失败时跳过依赖步骤。`optional_evidence` 引用失败时记录 `missing_optional` 并保留已核实数值。例如在比较前增加一个状态步骤，再将其 ID 放入比较的可选证据列表。数值操作数和必需依赖均不得同时声明为可选。某期覆盖不足时，覆盖步骤、报告与该期度量都标为未齐。严格模式仅隐藏未齐期的数值。通过 `input_refs`、`output_ref`、`skipped` 和 `reason` 复查执行路径。`stop_on_gap` 可显式停止后续步骤。
+
+<a id="analysis-identity-path"></a>
+
+### 复合身份与多级历史归属
+
+沿用上面的 HTTP 路径和 CLI 命令。单键定义继续传 `object_id`。复合定义只传 `object_key`，依照 YAML 的 `identity` 顺序填写每个 Name 和 Value。值使用字符串，保留前导零。下例的身份声明是 `[site, id]`。缺键、重复、错序或同时提供两种有效身份都会在访问观测来源前拒绝。
+
+```json
+{"object_key":[{"Name":"site","Value":"A|B"},{"Name":"id","Value":"C"}],"start_us":0,"end_us":10,"at_us":9,"as_of_us":20,"time_role":"finish"}
+```
+
+**来源适配。** GET 的 object_key 参数为上述数组的 JSON 文本，经 URL 查询参数编码。来源在 request 及每一条 rows 记录中回显相同的有序数组。对象不符返回 502。状态事实与关系端点使用 ObjectRef。复合对象的 events.Object 和目标合计 total_for 使用 [ObjectRef.Index](../../internal/core/model/object.go) 生成的字符串，包含 Namespace、TypeCode 和有序 Key。不要拼接分隔符。旧单键事件仍使用原编号。
+
+**去重身份。** 查询对象与被计数的实体可以不同。默认沿用 `entity_id`，保留前导零和内部空格，不接受空白占位或首尾空白。按 `object_id` 查询时，请求回显和行记录都应省略 `object_key`，不能用空数组代替。若分析计划指定 `"entity_keys":["region","uid"]`，普通行、修订和撤回均携带同序的 entity_key 数组，格式同 object_key。此时按完整实体键、来源与记录号选修订，按完整实体键跨组去重。来源合计行不带 entity_key。
+
+**多级路径。** 下面是 demo 项目中 item 对象的 analysis 配置。首跳从 item 到 module，第二跳到 project。来源返回一个 links 数组，按每条关系的 Forward.Name 提供事实，包含判断反向基数所需的记录。每跳 via 选择 Forward.Name 或 Inverse.Name，target_keys 声明沿该方向到达的对象键顺序。
+
+```json
+{
+  "time_roles":["finish"],
+  "relation_path":[
+    {"via":"assigned","target_keys":["id"],"relation":{
+      "Forward":{"Namespace":"demo","TypeCode":"item","Name":"assigned","Min":1,"Max":1},
+      "Inverse":{"Namespace":"demo","TypeCode":"module","Name":"items","Min":0}
+    }},
+    {"via":"owned","target_keys":["id"],"relation":{
+      "Forward":{"Namespace":"demo","TypeCode":"module","Name":"owned","Min":1,"Max":1},
+      "Inverse":{"Namespace":"demo","TypeCode":"project","Name":"modules","Min":0}
+    }}
+  ],
+  "steps":[{"id":"path","op":"relations"},{"id":"people","op":"distinct","requires":"path"}]
+}
+```
+
+每份绑定选择旧版 relation 或新版 relation_path 之一。路径限同一命名空间的 1 至 16 跳，前后类型必须衔接，正向关系名不能重复。每跳先按 as_of_us 选可见修订，再按 at_us 判断生效区间，包含起点、不含终点。查询只读取一次主快照。
+
+report.relation_path 依次返回从 1 开始的 position、via、from、match 和成功时的 to。唯一归属路径遇到缺失、自身多匹配或双向基数冲突时，在该跳分别返回 missing_link、multiple_links 或 cardinality_conflict 并停止。不会展开多个分支重复计数。已经返回的各跳可见修订仍须满足声明的身份、端点类型和版本一致性，后续跳的非法记录也会使快照被拒绝。scope_total 自动检查整条路径，其他依赖归属的步骤按示例声明 requires。无依赖的步骤仍按各自的观测范围计算。

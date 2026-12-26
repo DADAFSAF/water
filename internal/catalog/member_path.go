@@ -29,7 +29,7 @@ func (p *MemberPath) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MemberRouting declares paths from a single-key member to its group.
+// MemberRouting declares paths from a member to its group.
 // The source resolves each selected path to a bounded membership snapshot.
 type MemberRouting struct {
 	Member string       `json:"member"`
@@ -54,14 +54,14 @@ func (s MemberSumSpec) validPaths() bool {
 
 // ResolvePath restricts the requested directions to one immutable binding.
 func (s MemberSumSpec) ResolvePath(digest string, requested []string) ([]string, error) {
+	if !ValidMemberKeys(s.MemberKeys) || !ValidMemberKeys(s.GroupKeys) || (s.Routing == nil && requested != nil) {
+		return nil, ErrInvalidBinding
+	}
 	r := s.Routing
 	if r == nil {
-		if requested != nil {
-			return nil, ErrInvalidBinding
-		}
 		return nil, nil
 	}
-	spec, err := r.specification(s.Measure, digest)
+	spec, err := r.specification(s, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (s MemberSumSpec) ResolvePath(digest string, requested []string) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	metric := semantic.MetricRef{Code: s.Measure, FactType: r.Member, FactKeys: []string{"id"}, Schema: spec.Ref, Path: requested}
+	metric := semantic.MetricRef{Code: s.Measure, FactType: r.Member, FactKeys: identityKeys(s.MemberKeys), Schema: spec.Ref, Path: requested}
 	resolved, err := ontology.BindRelatedMetric(metric, r.Group, r.Paths)
 	if err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func (s MemberSumSpec) ResolvePath(digest string, requested []string) ([]string,
 	return resolved.Definition().Path, nil
 }
 
-func (r MemberRouting) specification(code, digest string) (semantic.OntologySpec, error) {
+func (r MemberRouting) specification(s MemberSumSpec, digest string) (semantic.OntologySpec, error) {
 	if len(r.Edges) > 64 || len(r.Paths) > 32 || !reference(r.Member) || !reference(r.Group) {
 		return semantic.OntologySpec{}, ErrInvalidBinding
 	}
@@ -86,7 +86,7 @@ func (r MemberRouting) specification(code, digest string) (semantic.OntologySpec
 			return semantic.OntologySpec{}, ErrInvalidBinding
 		}
 	}
-	spec := semantic.OntologySpec{Ref: semantic.SchemaRef{Namespace: "membership", Code: code, Version: digest}}
+	spec := semantic.OntologySpec{Ref: semantic.SchemaRef{Namespace: "membership", Code: s.Measure, Version: digest}}
 	types := map[string]bool{}
 	for _, e := range r.Edges {
 		if !reference(e.From) || !reference(e.To) || !reference(e.Forward) || !reference(e.Inverse) {
@@ -98,9 +98,45 @@ func (r MemberRouting) specification(code, digest string) (semantic.OntologySpec
 			Inverse: semantic.Direction{Namespace: spec.Ref.Namespace, TypeCode: e.To, Name: e.Inverse},
 		})
 	}
-	identity := semantic.Property{Name: "id", Mutability: model.Identity, Type: model.Scalar{Code: "id", Kind: model.Text, Identifier: true}}
 	for code := range types {
-		spec.Types = append(spec.Types, semantic.TypeSpec{Code: code, Keys: []string{"id"}, Properties: []semantic.PropertySpec{{Property: identity}}})
+		keys := []string{"id"}
+		if code == r.Member {
+			keys = identityKeys(s.MemberKeys)
+		}
+		if code == r.Group {
+			keys = identityKeys(s.GroupKeys)
+		}
+		t := semantic.TypeSpec{Code: code, Keys: keys}
+		for _, k := range keys {
+			prop := semantic.Property{Name: k, Mutability: model.Identity, Type: model.Scalar{Code: "id", Kind: model.Text, Identifier: true}}
+			t.Properties = append(t.Properties, semantic.PropertySpec{Property: prop})
+		}
+		spec.Types = append(spec.Types, t)
 	}
 	return spec, nil
+}
+
+func identityKeys(keys []string) []string {
+	if keys == nil {
+		return []string{"id"}
+	}
+	return keys
+}
+
+// ValidMemberKeys reserves the legacy scalar ID for an omitted key declaration.
+func ValidMemberKeys(keys []string) bool {
+	if keys == nil {
+		return true
+	}
+	if len(keys) < 2 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if !reference(k) || seen[k] {
+			return false
+		}
+		seen[k] = true
+	}
+	return true
 }

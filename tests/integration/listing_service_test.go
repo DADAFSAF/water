@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -32,10 +31,10 @@ func TestListingWaterd(t *testing.T) {
 }
 
 type waterdFixture struct {
-	analytics                                         string
-	secondToken, directoryToken                       string
-	binary, algorithm, catalogDSN, sourceDSN, mapping string
-	infraURL, httpSources, workDir                    string
+	analytics, emulator                                  string
+	readerToken, secondToken, directoryToken, queryToken string
+	binary, algorithm, catalogDSN, sourceDSN, mapping    string
+	infraURL, httpSources, workDir                       string
 }
 
 func (f listingSource) buildWaterd(t *testing.T, store postgres.Store) waterdFixture {
@@ -54,18 +53,14 @@ func buildCatalogWaterd(t *testing.T, store postgres.Store) waterdFixture {
 	}
 	dsn := os.Getenv("WATER_TEST_DSN")
 	binary := filepath.Join(t.TempDir(), "waterd.exe")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", binary, "../../cmd/waterd")
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build waterd: %v %s", err, out)
-	}
+	emulator := prepareWaterd(t, binary)
 	info, err := buildinfo.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, dep := range info.Deps {
 		if dep.Path == "github.com/DADAFSAF/yi" && dep.Replace == nil && dep.Version != "" && dep.Sum != "" {
-			return waterdFixture{binary: binary, algorithm: "water/evolution/v1;yi@" + dep.Version + "#" + dep.Sum,
+			return waterdFixture{binary: binary, readerToken: rand.Text() + rand.Text(), emulator: emulator, algorithm: "water/evolution/v1;yi@" + dep.Version + "#" + dep.Sum,
 				catalogDSN: dsn + " search_path=" + schema + " role=" + role}
 		}
 	}
@@ -78,8 +73,40 @@ type listingServer struct {
 	base, token, publication, algorithm string
 }
 
-// The callback finishes before the next process starts and before PostgreSQL cleanup.
+func (f waterdFixture) clientConfig(t *testing.T) string {
+	t.Helper()
+	clients := []map[string]any{{
+		"name": "reader", "scope": "demo", "token": f.readerToken, "evolution": true,
+		"queries": f.infraURL != "", "directory": f.infraURL != "" && f.directoryToken == "",
+	}}
+	if f.directoryToken != "" {
+		clients = append(clients, map[string]any{"name": "directory", "scope": "demo", "token": f.directoryToken, "directory": true, "queries": true})
+	}
+	if f.queryToken != "" {
+		clients = append(clients, map[string]any{"name": "query", "scope": "demo", "token": f.queryToken, "queries": true})
+	}
+	if f.secondToken != "" {
+		clients = append(clients, map[string]any{"name": "peer", "scope": "demo", "token": f.secondToken, "evolution": true})
+	}
+	raw, err := json.Marshal(clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// Each process stays alive throughout its callback, including nested peer checks.
 func (f waterdFixture) withServer(t *testing.T, pub string, verify func(listingServer)) {
+	t.Helper()
+	f.withProbeStatus(t, pub, http.StatusOK, verify)
+}
+
+func (f waterdFixture) withProbeStatus(t *testing.T, pub string, want int, verify func(listingServer)) {
+	t.Helper()
+	f.withProcess(t, pub, want, func(s listingServer, _ *os.Process, _ <-chan error) { verify(s) })
+}
+
+func (f waterdFixture) withProcess(t *testing.T, pub string, want int, verify func(listingServer, *os.Process, <-chan error)) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -91,29 +118,15 @@ func (f waterdFixture) withServer(t *testing.T, pub string, verify func(listingS
 	}
 	client := &http.Client{Timeout: 7 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
-	s := listingServer{client: client, base: "http://" + addr, token: rand.Text() + rand.Text(), publication: pub, algorithm: f.algorithm}
-	cmd := exec.CommandContext(t.Context(), f.binary)
+	s := listingServer{client: client, base: "http://" + addr, token: f.readerToken, publication: pub, algorithm: f.algorithm}
+	cmd := f.command(t)
 	cmd.Dir = f.workDir
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(strings.ToUpper(entry), "WATER_") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	permissions := `"evolution":true`
-	if f.infraURL != "" {
-		permissions += `,"queries":true`
-		if f.directoryToken == "" {
-			permissions += `,"directory":true`
-		}
-	}
-	clients := `[{"name":"reader","scope":"demo","token":"` + s.token + `",` + permissions + `}`
-	if f.directoryToken != "" {
-		clients += `,{"name":"directory","scope":"demo","token":"` + f.directoryToken + `","directory":true,"queries":true}`
-	}
-	if f.secondToken != "" {
-		clients += `,{"name":"peer","scope":"demo","token":"` + f.secondToken + `","evolution":true}`
-	}
-	cmd.Env = append(cmd.Env, "WATER_LISTEN="+addr, "WATER_DSN="+f.catalogDSN, "WATER_CLIENTS="+clients+"]")
+	cmd.Env = append(cmd.Env, "WATER_LISTEN="+addr, "WATER_DSN="+f.catalogDSN, "WATER_CLIENTS="+f.clientConfig(t))
 	if f.analytics != "" {
 		cmd.Env = append(cmd.Env, "WATER_ANALYTICS_DSN="+f.sourceDSN, "WATER_PG_SOURCES="+f.analytics)
 	}
@@ -129,11 +142,12 @@ func (f waterdFixture) withServer(t *testing.T, pub string, verify func(listingS
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait(); close(done) }()
 	defer func() { _ = cmd.Process.Kill(); <-done }()
-	s.ready(t, done)
-	verify(s)
+	s.waitProbeStatus(t, done, want)
+	s.checkReleaseContract(t)
+	verify(s, cmd.Process, done)
 }
 
-func (s listingServer) ready(t *testing.T, done <-chan error) {
+func (s listingServer) waitProbeStatus(t *testing.T, done <-chan error, want int) {
 	t.Helper()
 	timeout := time.NewTimer(12 * time.Second)
 	defer timeout.Stop()
@@ -142,14 +156,14 @@ func (s listingServer) ready(t *testing.T, done <-chan error) {
 		case err := <-done:
 			t.Fatalf("waterd exited before ready: %v", err)
 		case <-timeout.C:
-			t.Fatal("waterd readiness timeout")
+			t.Fatalf("waterd readiness timeout waiting for HTTP %d", want)
 		case <-time.After(75 * time.Millisecond):
 			resp, err := s.client.Get(s.base + "/readyz")
 			if err == nil {
 				if err := resp.Body.Close(); err != nil {
 					t.Fatal(err)
 				}
-				if resp.StatusCode == http.StatusOK {
+				if resp.StatusCode == want {
 					return
 				}
 			}
@@ -205,6 +219,7 @@ func (f listingSource) verifyService(t *testing.T, store postgres.Store, pool *s
 		}
 		before := taskTableCounts(t, pool)
 		runID = f.checkAsync(t, s, original)
+		binary.checkPeerIsolation(t, s, original, f.owner)
 		if taskTableCounts(t, pool) != before {
 			t.Fatal("async calls wrote catalog rows")
 		}
@@ -244,7 +259,7 @@ func (f listingSource) verifyService(t *testing.T, store postgres.Store, pool *s
 		}
 		checkSlowUploads(t, s, peer, original)
 	})
-	t.Logf("three waterd processes: publication switch, restart and access recovery passed with %s", binary.algorithm)
+	t.Logf("five waterd processes: publication switch, restart and access recovery passed with %s", binary.algorithm)
 }
 
 func (f listingSource) checkServiceAccess(t *testing.T, s listingServer, original task.Result) {
@@ -260,5 +275,59 @@ func (f listingSource) checkServiceAccess(t *testing.T, s listingServer, origina
 	}
 	if !reflect.DeepEqual(s.run(t, 45), original) {
 		t.Fatal("restoring SELECT changed history")
+	}
+}
+
+// Both processes read the same publication. Task receipts and retry keys
+// belong to one process even when the client identity and the PG data match.
+func (f waterdFixture) checkPeerIsolation(t *testing.T, primary listingServer, want task.Result, owner *sql.DB) {
+	t.Helper()
+	const key = "same-request-on-two-instances"
+	id := primary.submitRun(t, key, 45, http.StatusAccepted)
+	var peerID, interrupted string
+	var tx *sql.Tx
+	defer func() {
+		if tx != nil {
+			rollbackListing(t, tx)
+		}
+	}()
+	f.withServer(t, primary.publication, func(peer listingServer) {
+		peer.readRun(t, id, false, http.StatusNotFound)
+		peer.readRun(t, id, true, http.StatusNotFound)
+		peerID = peer.submitRun(t, key, 45, http.StatusAccepted)
+		if peerID == id || peer.submitRun(t, key, 45, http.StatusAccepted) != peerID {
+			t.Fatal("unexpected peer retry identity")
+		}
+		primary.readRun(t, peerID, false, http.StatusNotFound)
+		got := peer.waitRun(t, peerID, task.Succeeded)
+		if !reflect.DeepEqual(got.Result, &want) {
+			t.Fatal("peer changed published result")
+		}
+		// Exit the peer while a real source read is blocked, not merely queued.
+		var err error
+		tx, err = owner.BeginTx(t.Context(), nil)
+		requireDirectorySQL(t, err)
+
+		_, err = tx.ExecContext(t.Context(), "LOCK TABLE listing_log IN ACCESS EXCLUSIVE MODE")
+		requireDirectorySQL(t, err)
+		interrupted = peer.submitRun(t, "interrupted", 45, http.StatusAccepted)
+		peer.waitRun(t, interrupted, task.Running)
+		waitListingLock(t, tx, true)
+	})
+	rollbackListing(t, tx)
+	primary.readRun(t, interrupted, false, http.StatusNotFound)
+	f.withServer(t, primary.publication, func(restarted listingServer) {
+		restarted.readRun(t, interrupted, false, http.StatusNotFound)
+		retry := restarted.submitRun(t, "interrupted", 45, http.StatusAccepted)
+		if retry == interrupted || !reflect.DeepEqual(restarted.waitRun(t, retry, task.Succeeded).Result, &want) {
+			t.Fatal("explicit retry after peer restart did not recompute expected history")
+		}
+	})
+	if primary.submitRun(t, key, 45, http.StatusAccepted) != id {
+		t.Fatal("peer shutdown invalidated primary key")
+	}
+	got := primary.waitRun(t, id, task.Succeeded)
+	if !reflect.DeepEqual(got.Result, &want) {
+		t.Fatal("primary result changed after peer shutdown")
 	}
 }

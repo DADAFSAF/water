@@ -81,6 +81,7 @@ func TestElapsedReadClassificationAfterSharedDeadline(t *testing.T) {
 			{nil, ""},
 			{context.DeadlineExceeded, "source_timeout"},
 			{context.Canceled, "source_timeout"},
+			{source.ErrElapsedConflict, "conflicting_revision"},
 			{waterquery.ErrObservationPageDrift, "page_snapshot_changed"},
 			{errors.New("source failed"), "source_failed"},
 		} {
@@ -114,6 +115,31 @@ func TestElapsedBindingEvidenceAtDeadline(t *testing.T) {
 		if side.Dataset != "receipt" || side.Binding != "bound-id" || side.Digest != "bound-digest" ||
 			side.Service != "mall" || side.Contract != "v1" || side.Reason != "source_timeout" || side.Page != nil || side.Pages != 0 {
 			t.Fatalf("unexpected binding evidence at deadline: %+v", side)
+		}
+	})
+}
+
+type pgBindingAtDeadline struct{ BindingStore }
+
+func (pgBindingAtDeadline) ReadHTTPBinding(context.Context, string, string, string) (catalog.PublishedHTTPBinding, error) {
+	return catalog.PublishedHTTPBinding{}, source.ErrObservationUnsupported
+}
+
+func (pgBindingAtDeadline) ReadDatasetBinding(ctx context.Context, _, _, _ string) (catalog.PublishedDatasetBinding, error) {
+	<-ctx.Done()
+	var b catalog.PublishedDatasetBinding
+	b.ID, b.Digest, b.Source, b.Version = "id", "digest", "events", "v1"
+	return b, nil
+}
+
+func TestPGElapsedBudgetAfterBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := Directory{Bindings: pgBindingAtDeadline{}}
+		ctx, cancel := context.WithTimeout(t.Context(), budget.Query)
+		defer cancel()
+		got := d.readElapsedSide(ctx, "demo", "pub", "start", source.Query{}, nil)
+		if got.Reason != "source_timeout" || got.Adapter != "postgres" || got.Binding != "id" || got.Digest != "digest" || got.Service != "events" || got.Contract != "v1" || got.Page != nil {
+			t.Fatal(got)
 		}
 	})
 }

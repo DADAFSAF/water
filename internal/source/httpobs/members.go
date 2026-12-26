@@ -2,6 +2,7 @@ package httpobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -22,6 +23,17 @@ func (r *Reader) ReadMembers(ctx context.Context, q source.MemberQuery) (source.
 		"group_id": {q.Group}, "measure": {q.Measure}, "unit": {q.Unit},
 		"membership_at_us": {strconv.FormatInt(q.At, 10)}, "sample_at_us": {strconv.FormatInt(q.ValueAt, 10)}, "as_of_us": {strconv.FormatInt(q.Cutoff, 10)},
 	}
+	if q.GroupKey != nil {
+		args.Del("group_id")
+		key, _ := json.Marshal(q.GroupKey)
+		args.Set("group_key", string(key))
+	}
+	for _, k := range q.MemberKeys {
+		args.Add("member_keys", k)
+	}
+	for _, k := range q.GroupKeys {
+		args.Add("group_keys", k)
+	}
 	for _, step := range q.Path {
 		args.Add("direction", step)
 	}
@@ -34,6 +46,9 @@ func (r *Reader) ReadMembers(ctx context.Context, q source.MemberQuery) (source.
 	}
 	if err := r.readJSON(ctx, args, &wire); err != nil {
 		return source.MemberSnapshot{}, err
+	}
+	if !slices.Equal(wire.MemberKeys, q.MemberKeys) || !slices.Equal(wire.GroupKeys, q.GroupKeys) || !slices.Equal(wire.GroupKey, q.GroupKey) {
+		return source.MemberSnapshot{}, errors.New("member identity mismatch")
 	}
 	if !slices.Equal(wire.Path, q.Path) || wire.Project != q.Project || wire.Dataset != q.Dataset || wire.Contract != q.Contract || wire.Group != q.Group ||
 		wire.Measure != q.Measure || wire.Unit != q.Unit || wire.At == nil || *wire.At != q.At || wire.ValueAt == nil || *wire.ValueAt != q.ValueAt ||

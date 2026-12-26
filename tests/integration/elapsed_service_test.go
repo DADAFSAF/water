@@ -70,6 +70,22 @@ func TestElapsedWaterd(t *testing.T) {
 			assertEmptyArtifacts(t, binary.workDir)
 
 		})
+		registered := binary.httpSources
+		binary.httpSources = ""
+		binary.withServer(t, "", func(s listingServer) {
+			base := mallRoot + "/publications/" + original
+			if got := s.mallCall(t, base+"/observations/payment", mallElapsedRequest(sample), 503); got["code"] != "source_unconfigured" {
+				t.Fatal(got)
+			}
+			result := s.mallCall(t, base+"/elapsed", mallElapsedRequest(sample), 200)
+			for _, name := range []string{"start", "end"} {
+				side, ok := result[name].(map[string]any)
+				if !ok || side["reason"] != "source_unconfigured" || side["page"] != nil || result["elapsed_us"] != nil {
+					t.Fatal("unregistered source supplied evidence", result)
+				}
+			}
+		})
+		binary.httpSources = registered
 		binary.withServer(t, "", func(s listingServer) {
 			if got := assertMallElapsed(t, s, sample, original, current); !reflect.DeepEqual(got, first) {
 				t.Fatal("historical evidence changed after restart")

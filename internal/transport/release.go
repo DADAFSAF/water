@@ -13,6 +13,9 @@ import (
 // ValidateSources resolves pinned references against this process's read-only registrations.
 // It performs no business reads and makes no claim about current upstream availability.
 func (d Directory) ValidateSources(b catalog.BoundDraft) error {
+	if b.Validate() != nil || !d.analysisSourcesConfigured(b) {
+		return catalog.ErrInvalidBinding
+	}
 	for _, h := range b.HTTP {
 		if d.ObservationSources == nil {
 			return catalog.ErrInvalidBinding
@@ -106,7 +109,7 @@ func (v rollbackInput) valid() bool {
 func (d Directory) rollback(w http.ResponseWriter, r *http.Request) {
 	var input rollbackInput
 	scope, def := r.PathValue("project"), r.PathValue("definition")
-	if !publicationID.MatchString(def) || !decode(w, r, &input) || !input.valid() {
+	if !publicationID.MatchString(def) || !decodeNonNull(w, r, &input) || !input.valid() {
 		fail(w, r, "invalid rollback request", 400)
 		return
 	}
@@ -137,4 +140,21 @@ func (d Directory) rollback(w http.ResponseWriter, r *http.Request) {
 	if !bindingFailure(w, r, err) {
 		writeRun(w, 201, map[string]any{"publication_id": id, "version_id": target.Version, "active_revision": target.Revision})
 	}
+}
+
+func (d Directory) analysisSourcesConfigured(b catalog.BoundDraft) bool {
+	required := map[string]bool{}
+	for _, h := range b.HTTP {
+		if h.Analysis != nil {
+			for _, ref := range h.Analysis.StateSources {
+				required[ref] = true
+			}
+		}
+	}
+	for _, h := range b.HTTP {
+		if required[h.Dataset] && (d.ObservationSources == nil || !d.ObservationSources.SupportsAnalysis(b.Scope, h)) {
+			return false
+		}
+	}
+	return true
 }

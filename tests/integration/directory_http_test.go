@@ -323,6 +323,7 @@ func writeElapsedFixture(w http.ResponseWriter, path, id, cursor string) {
 		page["items"] = append(rows, foreign)
 	}
 	if path == "/receipt" {
+		setRevisionPages(page, id, cursor, rows)
 		setElapsedFixturePagination(page, id, cursor, rows)
 	}
 	if path == "/receipt" && id == "partial" {
@@ -334,11 +335,18 @@ func writeElapsedFixture(w http.ResponseWriter, path, id, cursor string) {
 
 func setElapsedFixturePagination(page map[string]any, id, cursor string, rows []map[string]any) {
 	switch id {
-	case "pinned", "drift", "failed-next", "foreign-next":
+	case "progress-drift", "pinned", "drift", "failed-next", "foreign-next":
 	default:
 		return
 	}
 	page["snapshot_ref"] = "snapshot-receipt"
+	if id == "progress-drift" {
+		page["snapshot_as_of_us"] = 30
+		page["observed_max_available_us"] = 18
+		if cursor != "" {
+			page["observed_max_available_us"] = 19
+		}
+	}
 	if cursor == "" {
 		if id == "pinned" {
 			page["items"] = rows[:0]
@@ -366,8 +374,10 @@ func verifyElapsedAPI(t *testing.T, req func(string, string, string, string, int
 		{0, "order-1", float64(7), ""}, {1, "order-1", float64(5), ""}, {0, "zero", float64(0), ""},
 		{0, "missing", nil, "missing_observation"}, {0, "ambiguous", nil, "ambiguous_observation"}, {0, "failed", nil, "source_failed"},
 		{0, "paged", nil, "additional_pages"}, {0, "partial", nil, "incomplete_coverage"},
-		{0, "pinned", float64(7), ""}, {0, "drift", nil, "page_snapshot_changed"},
-		{0, "failed-next", nil, "source_failed"},
+		{0, "page-correct", float64(9), ""}, {0, "page-retract", nil, "missing_observation"},
+		{0, "page-conflict", nil, "conflicting_revision"}, {0, "page-watermark", nil, "page_snapshot_changed"},
+		{0, "page-null", nil, "source_failed"}, {0, "pinned", float64(7), ""}, {0, "drift", nil, "page_snapshot_changed"},
+		{0, "progress-drift", nil, "page_snapshot_changed"}, {0, "failed-next", nil, "source_failed"},
 		{0, "foreign-row", nil, "source_failed"}, {0, "foreign-next", nil, "source_failed"},
 	} {
 		query := `{"object_id":"` + tc.object + `","start_us":0,"end_us":20,"as_of_us":30}`
@@ -383,9 +393,10 @@ func verifyElapsedAPI(t *testing.T, req func(string, string, string, string, int
 		if tc.object == "foreign-row" {
 			assertRejectedElapsedPage(t, got, end)
 		}
-		if tc.object == "drift" || tc.object == "failed-next" || tc.object == "foreign-next" {
+		if tc.object == "progress-drift" || tc.object == "drift" || tc.object == "failed-next" || tc.object == "foreign-next" {
 			assertAcceptedElapsedPage(t, got, end)
 		}
+		checkRevisionPages(t, tc.object, got, end)
 		if tc.object == "pinned" && end["pages_read"] != float64(2) {
 			t.Fatalf("expected two pages: %v", end)
 		}

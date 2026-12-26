@@ -71,6 +71,11 @@ func (s Scalar) Numeric() bool {
 	return !s.Identifier && (s.Kind == Integer || s.Kind == Decimal || s.Kind == Duration)
 }
 
+// AcceptsBoundUnit checks an optional fallback on a validated numeric declaration.
+func (s Scalar) AcceptsBoundUnit(unit string) bool {
+	return unit == "" || s.Numeric() && (unit == s.Unit || s.Kind == Duration && durationScale(unit) > 0)
+}
+
 func durationScale(unit string) int64 {
 	switch unit {
 	case "us":

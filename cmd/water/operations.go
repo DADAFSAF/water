@@ -11,8 +11,10 @@ import (
 )
 
 type operation struct {
+	response     []fields
 	method, path string
 	input        bool
+	success      int
 }
 
 var commands = map[string]string{
@@ -22,6 +24,7 @@ var commands = map[string]string{
 	"contract": "getContract", "catalog": "listElapsedPublications",
 	"model show": "readProjectDraft", "model import": "saveProjectDraft",
 	"model preview": "previewElapsedDraft", "model publish": "publishProjectDraft",
+	"query --mode analysis":             "runPublishedAnalysis",
 	"query --mode published-member-sum": "readPublishedMemberSum",
 	"query --mode property-history":     "inspectPropertyHistory",
 	"query --mode member-sum":           "sumMembers",
@@ -41,7 +44,8 @@ var commands = map[string]string{
 // Resolve the HTTP verb, body requirement and path from the same contract as waterd.
 func lookup(id string) (operation, error) {
 	var doc struct {
-		Paths map[string]map[string]json.RawMessage
+		Paths      map[string]map[string]json.RawMessage
+		Components struct{ Schemas map[string]json.RawMessage }
 	}
 	if err := json.Unmarshal([]byte(external.Contract()), &doc); err != nil {
 		return operation{}, err
@@ -51,9 +55,15 @@ func lookup(id string) (operation, error) {
 			var info struct {
 				OperationID string
 				RequestBody json.RawMessage
+				Responses   map[string]json.RawMessage
 			}
 			if method != "parameters" && json.Unmarshal(raw, &info) == nil && info.OperationID == id {
-				return operation{strings.ToUpper(method), path, len(info.RequestBody) > 0}, nil
+				status, err := successStatus(id, info.Responses)
+				if err != nil {
+					return operation{}, err
+				}
+				response, err := responseContract(id, info.Responses[strconv.Itoa(status)], doc.Components.Schemas)
+				return operation{response: response, method: strings.ToUpper(method), path: path, input: len(info.RequestBody) > 0, success: status}, err
 			}
 		}
 	}
@@ -137,4 +147,29 @@ func catalogPath(pattern string, args []string) (string, error) {
 		return path, err
 	}
 	return path + "?" + params.Encode(), nil
+}
+
+func successStatus(id string, responses map[string]json.RawMessage) (int, error) {
+	status := 0
+	for code := range responses {
+		if len(code) != 3 || code[0] != '2' {
+			continue
+		}
+		n, err := strconv.Atoi(code)
+		if err != nil {
+			return 0, errors.New("invalid success status in contract")
+		}
+		// Only run start negotiates async delivery. A synchronous 200 is not a receipt.
+		if id == "runEvolution" && n != 202 {
+			continue
+		}
+		if status != 0 {
+			return 0, errors.New("ambiguous success status in contract")
+		}
+		status = n
+	}
+	if status == 0 {
+		return 0, errors.New("missing success status in contract")
+	}
+	return status, nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/DADAFSAF/water/internal/budget"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 )
 
 const usage = `water contract | catalog PROJECT [BEFORE] [--limit N] | model {show|import|preview|publish} PROJECT CODE_OR_ID
@@ -24,7 +26,7 @@ water endpoints {preview|import} PROJECT MODULE FROM_US [TO_US] < openapi.yaml
 water template {generate|preview} PROJECT
 water query [--mode timeline|member-sum|property-history] | query --mode elapsed PROJECT PUBLICATION
 water query --mode current-elapsed PROJECT DEFINITION
-water query --mode {snapshot|observations|published-count|published-member-sum} PROJECT PUBLICATION DATASET
+water query --mode {snapshot|observations|published-count|published-member-sum|analysis} PROJECT PUBLICATION DATASET
 water query --mode {count|details|current-observations|sql-results} PROJECT DEFINITION DATASET
 water analyze PROJECT DEFINITION DATASET | run {start KEY|show ID|cancel ID}
 Requests with JSON bodies read stdin. See doc/external/clients.md`
@@ -96,8 +98,8 @@ func dispatch(op operation, req *http.Request, in io.Reader, out, diagnostic io.
 func attachJSON(req *http.Request, in io.Reader) error {
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(in, limit+1))
-	if err != nil || len(data) > limit || !json.Valid(data) {
-		return errors.New("expected JSON on stdin up to 1 MiB")
+	if err != nil || len(data) > limit || !jsoncheck.Unambiguous(data) || bytes.TrimSpace(data)[0] != '{' {
+		return errors.New("expected UTF-8 JSON object on stdin up to 1 MiB")
 	}
 	req.Body = io.NopCloser(bytes.NewReader(data))
 	req.ContentLength = int64(len(data))
@@ -119,7 +121,15 @@ func send(op operation, req *http.Request, out, diagnostic io.Writer) error {
 		}
 		return errors.New("request rejected by Water")
 	}
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
+	return writeResponse(op, req, res, out)
+}
+
+func writeResponse(op operation, req *http.Request, res *http.Response, out io.Writer) error {
+	if res.StatusCode != op.success {
+		return fmt.Errorf("expected HTTP %d from Water", op.success)
+	}
+	media, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
 		return errors.New("expected JSON response")
 	}
 	if req.Header.Get("Prefer") == "respond-async" {
@@ -132,7 +142,26 @@ func send(op operation, req *http.Request, out, diagnostic io.Writer) error {
 		}
 		return writeRunStatus(out, res, path.Base(id))
 	}
-	_, err = io.Copy(out, res.Body)
+	return writeDocument(out, res.Body, op.response)
+}
+
+func writeDocument(out io.Writer, body io.Reader, contract []fields) error {
+	// A broken upstream connection must not leave a partial document on stdout.
+	const limit = 64 << 20
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return fmt.Errorf("read Water response: %w", err)
+	}
+	if len(data) > limit {
+		return errors.New("response from Water exceeds 64 MiB")
+	}
+	if !jsoncheck.Unambiguous(data) || bytes.TrimSpace(data)[0] != '{' {
+		return errors.New("expected one JSON object from Water")
+	}
+	if err := validateDocument(data, contract); err != nil {
+		return err
+	}
+	_, err = out.Write(data)
 	return err
 }
 

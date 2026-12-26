@@ -11,6 +11,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 )
 
 type scope struct {
@@ -64,7 +66,7 @@ func main() {
 func verify(input io.Reader) error {
 	const limit = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(input, limit+1))
-	if err != nil || len(data) > limit || !json.Valid(data) {
+	if err != nil || len(data) > limit || !jsoncheck.Unambiguous(data) {
 		return errors.New("invalid batch JSON or over 8 MiB")
 	}
 	var m manifest
@@ -118,7 +120,7 @@ func (e export) reconcile(expected map[string]row, pg bool) error {
 	sum := new(big.Rat)
 	count := len(expected)
 	for i, p := range e.Pages {
-		if p.Snapshot == "" || p.Snapshot != e.Pages[0].Snapshot || p.Cursor != cursor || seen[cursor] || len(p.Rows) == 0 ||
+		if p.Snapshot == "" || strings.TrimSpace(p.Snapshot) != p.Snapshot || p.Snapshot != e.Pages[0].Snapshot || p.Cursor != cursor || seen[cursor] || len(p.Rows) == 0 ||
 			(p.Next == "") != (i == len(e.Pages)-1) {
 			return fmt.Errorf("inconsistent page %d", i+1)
 		}

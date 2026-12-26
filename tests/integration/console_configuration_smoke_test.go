@@ -46,6 +46,10 @@ func TestConsoleConfigurationSmoke(t *testing.T) {
 				w.WriteHeader(code)
 				return
 			}
+			if r.URL.Query().Get("view") == "analysis" {
+				serveAnalysisFixture(w, r)
+				return
+			}
 			sample.serveConsole(w, r)
 		}))
 		control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +78,7 @@ func TestConsoleConfigurationSmoke(t *testing.T) {
 			}
 			cmd := exec.CommandContext(t.Context(), "node", "node_modules/@playwright/test/cli.js", "test", "--config", "water-live.config.mjs", "--workers", "1")
 			cmd.Dir = console
-			cmd.Env = append(os.Environ(), "WATER_SMOKE_REGISTRY="+control.URL, "WATER_SMOKE_CLI="+cli, "WATER_SMOKE_CONTRACT="+spec, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo", "WATER_LOCAL_TOKEN="+s.token,
+			cmd.Env = append(consoleTestEnv(os.Environ()), "WATER_SMOKE_REGISTRY="+control.URL, "WATER_SMOKE_CLI="+cli, "WATER_SMOKE_CONTRACT="+spec, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo", "WATER_LOCAL_TOKEN="+s.token,
 				"WATER_LOCAL_DIRECTORY_TOKEN="+binary.directoryToken, "WATER_SMOKE_PROJECT=demo", "PLAYWRIGHT_CHANNEL=msedge")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
@@ -95,6 +99,7 @@ func consoleMallSources(t *testing.T, base string) string {
 	for _, source := range sources {
 		if source["url"] == base+"/receipt" {
 			source["authoritative"] = true
+			source["analysis"] = true
 		}
 	}
 	data, err := json.Marshal(sources)
@@ -249,7 +254,7 @@ func verifyCLIRun(t *testing.T, cli string, s listingServer) {
 	requireDirectorySQL(t, err)
 	call := func(action, key string) map[string]any {
 		cmd := exec.CommandContext(t.Context(), cli, "run", action, key)
-		cmd.Env = append(os.Environ(), "WATER_BASE_URL="+s.base, "WATER_TOKEN="+s.token)
+		cmd.Env = append(consoleTestEnv(os.Environ()), "WATER_BASE_URL="+s.base, "WATER_TOKEN="+s.token)
 		if action == "start" {
 			cmd.Stdin = bytes.NewReader(sample)
 		}
@@ -277,4 +282,20 @@ func verifyCLIRun(t *testing.T, cli string, s listingServer) {
 		return
 	}
 	t.Fatal("CLI evolution timed out")
+}
+
+func serveAnalysisFixture(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	for key, want := range map[string]string{"project_id": "demo", "dataset": "confirmation", "contract": "v1", "object_id": "ORD-10482", "start_us": "0", "end_us": "10", "at_us": "8", "as_of_us": "15", "time_role": "occurred_at_us"} {
+		if q.Get(key) != want {
+			w.WriteHeader(400)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"project_id": "demo", "dataset": "confirmation", "contract": "v1", "binding_digest": q.Get("binding_digest"), "complete": true,
+		"request": map[string]any{"object_id": "ORD-10482", "start_us": 0, "end_us": 10, "at_us": 8, "as_of_us": 15, "time_role": "occurred_at_us"},
+		"rows":    []any{map[string]any{"record_id": "receipt-1", "source": "confirmation", "revision": 1, "entity_id": "ORD-10482", "available_at_us": 7, "times_us": map[string]int{"occurred_at_us": 6}, "values": map[string]any{}}},
+	})
 }

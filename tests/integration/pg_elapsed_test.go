@@ -36,7 +36,8 @@ func TestPGElapsed(t *testing.T) {
         INSERT INTO starts VALUES ('P','x','a',1,10,10,false,true),('P','y','outside',1,1,1,false,true),('Q','x','foreign',1,1,1,false,true);
         INSERT INTO ends VALUES ('P','x','b',1,20,25,false,true),('P','x','b',2,40,35,false,true),
         ('P','x','b',3,21,45,false,true),('P','x','b',4,21,50,true,true),('P','x','c',1,30,55,false,false),
-        ('P','x','c',2,30,56,false,true),('P','x','c',2,31,57,false,true);
+        ('P','x','c',2,30,56,false,true),('P','x','c',2,31,57,false,true),
+        ('P','x','c',3,32,58,false,true),('P','x','c',4,32,59,true,true);
         INSERT INTO ends SELECT 'P','x','later-'||i,1,30,70,false,true FROM generate_series(1,201) i;`)
 		requireDirectorySQL(t, err)
 		reg, err := pg.NewCountRegistry(db, fmt.Sprintf(`[{"scope":"P","source_ref":"events","resource_ref":"starts","version":"v1","schema":%q,"relation":"starts"},{"scope":"P","source_ref":"events","resource_ref":"ends","version":"v1","schema":%q,"relation":"ends"}]`, schema, schema))
@@ -57,12 +58,22 @@ func TestPGElapsed(t *testing.T) {
 		pub, err := store.SwitchProjectDraft(t.Context(), catalog.Change{Scope: "P", Definition: id, Actor: "writer", Revision: 1, RequestID: "pg-elapsed"})
 		requireDirectorySQL(t, err)
 		delete(body, "revision")
+		startsOnly, err := pg.NewCountRegistry(db, fmt.Sprintf(`[{"scope":"P","source_ref":"events","resource_ref":"starts","version":"v1","schema":%q,"relation":"starts"}]`, schema))
+		requireDirectorySQL(t, err)
+		partial := transport.Directory{Bindings: store, CountSources: startsOnly}
+		reader := datasetHTTP{partial.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: "test", Queries: true}}, nil, nil, nil)}
+		got := reader.call(t, "test", "POST", path+id+"/elapsed", body, 200)
+		end := got["end"].(map[string]any)
+		if got["elapsed_us"] != nil || end["reason"] != "source_unconfigured" || end["page"] != nil || got["start"].(map[string]any)["page"] == nil {
+			t.Fatal("partial PG registration lost or invented evidence", got)
+		}
 		for _, tc := range []struct {
 			cut    int
 			value  any
 			reason any
 		}{
-			{24, nil, "incomplete_coverage"}, {25, float64(10), nil}, {35, nil, "object_unknown"}, {45, float64(11), nil}, {50, nil, "missing_observation"}, {55, nil, "incomplete_coverage"}, {56, float64(20), nil}, {57, nil, "source_failed"}, {70, nil, "source_failed"}, {25, float64(10), nil},
+			{24, nil, "incomplete_coverage"}, {25, float64(10), nil}, {35, nil, "object_unknown"}, {45, float64(11), nil}, {50, nil, "missing_observation"}, {55, nil, "incomplete_coverage"}, {56, float64(20), nil}, {57, nil, "conflicting_revision"},
+			{58, nil, "conflicting_revision"}, {59, nil, "conflicting_revision"}, {70, nil, "source_failed"}, {25, float64(10), nil},
 		} {
 			body["as_of_us"] = tc.cut
 			got := h.call(t, "test", "POST", path+id+"/elapsed", body, 200)

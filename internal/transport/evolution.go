@@ -67,6 +67,10 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 			fail(w, r, http.StatusText(status), status)
 			return
 		}
+		if !d.HasAxis() {
+			fail(w, r, "state axis not declared", 422)
+			return
+		}
 		src := task.Source{History: selected, Scope: r.PathValue("scope"), Publication: body.Publication, Definition: d}
 		if key != "" {
 			submitRun(w, r.WithContext(ctx), runs, key, src, body.Request)

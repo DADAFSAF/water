@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/DADAFSAF/water/internal/budget"
+	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/core/model"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
@@ -35,7 +36,7 @@ func (d Directory) readSnapshot(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	var input snapshotRequest
 	dataset, pub := r.PathValue("dataset"), r.PathValue("publication")
-	if !publicationID.MatchString(pub) || !draftCode.MatchString(dataset) || !decode(w, r, &input) || !input.valid() {
+	if !publicationID.MatchString(pub) || !catalog.ValidDataset(dataset) || !decode(w, r, &input) || !input.valid() {
 		fail(w, r, "invalid snapshot query", 400)
 		return
 	}
@@ -58,7 +59,7 @@ func (d Directory) readSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (input snapshotRequest) valid() bool {
-	return strings.TrimSpace(input.Object) != "" && len(input.Object) <= 512 && (input.At.value != nil || input.AsOf.value == nil)
+	return model.ValidIdentityText(input.Object) && len(input.Object) <= 512 && (input.At.value != nil || input.AsOf.value == nil)
 }
 
 func deliverSnapshot(ctx context.Context, w http.ResponseWriter, r *http.Request, q source.SnapshotQuery, out snapshotResponse, reader source.ObservationReader) {

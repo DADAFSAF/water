@@ -31,7 +31,7 @@ func TestDirectoryEvidenceUsesSourceFields(t *testing.T) {
 func TestDirectoryEvidenceAcrossPages(t *testing.T) {
 	server := httptest.NewServer(directoryHits(t))
 	defer server.Close()
-	registry, err := NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs"}]`, server.URL))
+	registry, err := NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"live_paging":true,"index":"logs"}]`, server.URL))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,6 +54,9 @@ func (a CountBasis) difference(b CountBasis) string {
 		{"dedup_key", a.DedupKey, b.DedupKey}, {"dimension", a.Dimension, b.Dimension},
 		{"time_anchor", a.Anchor, b.Anchor}, {"time_zone", a.Zone, b.Zone},
 	} {
+		if item.name == "unit" && item.left == "" && item.right == "" {
+			continue
+		}
 		if strings.TrimSpace(item.left) == "" || item.left != item.right {
 			return item.name
 		}
@@ -65,4 +68,10 @@ func (a CountBasis) difference(b CountBasis) string {
 		return "coverage"
 	}
 	return ""
+}
+
+// CommonSpan bounds two confirmed contiguous prefixes by their requested windows.
+// Gaps are represented by a zero prefix, never by the last observed row.
+func CommonSpan(previous, current, previousCovered, currentCovered int64) int64 {
+	return max(0, min(previous, current, previousCovered, currentCovered))
 }

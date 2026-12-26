@@ -23,6 +23,71 @@ def git(*arguments: str) -> str:
     ).strip()
 
 
+def release_fields(
+    project_id: str, revision: str, architecture: str, digest: str
+) -> dict[str, object]:
+    return {
+        "schema_version": "release-manifest/1",
+        "project": project_id,
+        "deployment_type": "systemd_binary",
+        "sources": {"water": revision},
+        "target": {
+            "os": "linux",
+            "architecture": {"amd64": "x86_64", "arm64": "aarch64"}[architecture],
+        },
+        "runtime": {
+            "linkage": "static",
+            "entrypoint": "app",
+            "data_changes": "none",
+        },
+        "sha256": digest,
+    }
+
+
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("existing_release_invalid")
+    return fields
+
+
+def verify_manifest(path: Path, expected: dict[str, object]) -> None:
+    try:
+        manifest = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields
+        )
+        timestamp = (
+            manifest.pop("built_at", None) if isinstance(manifest, dict) else None
+        )
+        if (
+            manifest != expected
+            or not isinstance(timestamp, str)
+            or not re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                timestamp,
+                re.ASCII,
+            )
+        ):
+            raise ValueError("invalid release fields")
+        datetime.fromisoformat(timestamp)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("existing_release_invalid") from exc
+
+
+def verify_source(revision: str) -> None:
+    if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
+        raise ValueError("release_source_changed")
+
+
+def publish_once(source: Path, destination: Path) -> None:
+    # The closed staged file lives on the same volume. Never overwrite
+    # another publisher's result. The caller verifies the winning file.
+    try:
+        os.link(source, destination)
+    except FileExistsError:
+        pass
+
+
 def build(architecture: str) -> Path:
     if architecture not in {"amd64", "arm64"}:
         raise ValueError("release_architecture_invalid")
@@ -35,18 +100,18 @@ def build(architecture: str) -> Path:
     if git("status", "--porcelain"):
         raise ValueError("release_requires_clean_source")
     revision = git("rev-parse", "HEAD")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("release_revision_invalid")
     output = ROOT / "artifacts" / "release"
     output.mkdir(parents=True, exist_ok=True)
     target = output / f"water-{revision}-linux-{architecture}"
     manifest_path = target.with_suffix(".json")
-    if target.exists():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if (
-            manifest["project"] != project_id
-            or manifest["sources"] != {"water": revision}
-            or manifest["sha256"] != hashlib.sha256(target.read_bytes()).hexdigest()
-        ):
-            raise ValueError("existing_release_invalid")
+    if target.exists() and manifest_path.exists():
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        verify_manifest(
+            manifest_path, release_fields(project_id, revision, architecture, digest)
+        )
+        verify_source(revision)
         return target
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         binary = Path(temporary) / "app"
@@ -72,25 +137,19 @@ def build(architecture: str) -> Path:
             },
             stdin=subprocess.DEVNULL,
         )
-        if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
-            raise ValueError("release_source_changed")
-        manifest = {
-            "schema_version": "release-manifest/1",
-            "project": project_id,
-            "deployment_type": "systemd_binary",
-            "sources": {"water": revision},
-            "built_at": datetime.now(UTC).isoformat(),
-            "target": {
-                "os": "linux",
-                "architecture": {"amd64": "x86_64", "arm64": "aarch64"}[architecture],
-            },
-            "runtime": {"linkage": "static", "entrypoint": "app", "data_changes": "none"},
-            "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-        }
+        verify_source(revision)
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        fields = release_fields(project_id, revision, architecture, digest)
+        if manifest_path.exists():
+            verify_manifest(manifest_path, fields)
+        manifest = {**fields, "built_at": datetime.now(UTC).isoformat()}
         pending = Path(temporary) / "manifest.json"
         pending.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        binary.replace(target)
-        pending.replace(manifest_path)
+        publish_once(binary, target)
+        if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+            raise ValueError("existing_release_invalid")
+        publish_once(pending, manifest_path)
+        verify_manifest(manifest_path, fields)
     return target
 
 

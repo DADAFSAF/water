@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/DADAFSAF/water/internal/budget"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
@@ -26,6 +27,7 @@ type Reader struct {
 	authoritative bool
 	snapshots     string
 	memberSums    bool
+	analysis      bool
 }
 
 // New binds a read-only endpoint. Only a designated authority can confirm absence.
@@ -104,6 +106,10 @@ func decodeObservation(body io.Reader, dst any) error {
 	if len(data) > maxPageBytes {
 		return errors.New("observation page exceeds byte limit")
 	}
+	wire, _ := dst.(*analysisWire)
+	if err := checkObservationFields(data, wire); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	err = dec.Decode(dst)
@@ -114,6 +120,44 @@ func decodeObservation(body io.Reader, dst any) error {
 	}
 	if err != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		return errors.New("invalid observation response")
+	}
+	return nil
+}
+
+func checkObservationFields(data []byte, wire *analysisWire) error {
+	var drift *source.FieldDrift
+	valid := jsoncheck.Check(data, func(path []string) bool {
+		if wire != nil && len(path) >= 2 && path[0] == "FACTS" {
+			// Typed fact checks need available_at, which may follow the value.
+			return true
+		}
+		if wire != nil && len(path) >= 2 && path[0] == "PERIODS" {
+			if !wire.plan.ReferencesPeriod(strings.ToLower(path[1])) {
+				return true
+			}
+		}
+		kind := source.RequiredFieldKind(path)
+		if wire != nil && len(path) == 2 && path[0] == "PERIODS" {
+			kind = "object"
+		}
+		if kind == "" {
+			return true
+		}
+		field := strings.ToLower(path[len(path)-1])
+		if field == "[]" && len(path) > 1 {
+			field = strings.ToLower(path[len(path)-2]) + "[]"
+		}
+		if wire != nil && path[0] == "PERIODS" {
+			field = strings.ToLower(strings.Join(path, "."))
+		}
+		drift = &source.FieldDrift{Field: field, Column: field, Expected: kind, Actual: "null"}
+		return false
+	})
+	if drift != nil {
+		return drift
+	}
+	if !valid {
+		return errors.New("invalid or ambiguous observation response")
 	}
 	return nil
 }

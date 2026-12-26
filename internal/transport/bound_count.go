@@ -9,6 +9,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/DADAFSAF/water/internal/budget"
+	"github.com/DADAFSAF/water/internal/catalog"
 	queryplan "github.com/DADAFSAF/water/internal/query"
 	"github.com/DADAFSAF/water/internal/source"
 )
@@ -73,7 +74,7 @@ func (d Directory) readBoundCount(w http.ResponseWriter, r *http.Request) {
 	var input countReadRequest
 	target := targetFor(r)
 	details := r.Pattern == currentCountDetailsPattern
-	if !target.valid() || !draftCode.MatchString(r.PathValue("dataset")) || !decode(w, r, &input) || !input.valid(details) {
+	if !target.valid() || !catalog.ValidDataset(r.PathValue("dataset")) || !decode(w, r, &input) || !input.valid(details) {
 		fail(w, r, "invalid count query", 400)
 		return
 	}

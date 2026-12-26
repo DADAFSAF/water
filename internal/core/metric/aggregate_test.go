@@ -43,6 +43,14 @@ func TestDurationCoverage(t *testing.T) {
 	}
 }
 
+func TestIncompatibleBoundUnitRejectedBeforeReadingSamples(t *testing.T) {
+	m := durationMeasure()
+	m.BoundUnit = "kg"
+	if _, err := m.Aggregate(Population{Scope: "empty"}, Average, false); err == nil {
+		t.Fatal("invalid binding accepted")
+	}
+}
+
 func TestBindingAndInvalidValues(t *testing.T) {
 	for _, tc := range []struct {
 		text, unit, binding string

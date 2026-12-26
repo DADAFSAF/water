@@ -38,6 +38,11 @@ func PropertyAt(subject model.ObjectRef, name string, at, cutoff time.Time, rows
 }
 
 func (r PropertyRecord) clone() PropertyRecord {
+	r.Fact = r.Fact.clone()
+	return r
+}
+
+func (r Fact) clone() Fact {
 	r.Subject.Key = slices.Clone(r.Subject.Key)
 	if r.Value != nil {
 		v := *r.Value

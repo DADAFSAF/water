@@ -29,8 +29,28 @@ func TestWaterSchemaBaseline(t *testing.T) {
 		}
 		var count int
 		requireDirectorySQL(t, db.QueryRowContext(ctx, "SELECT count(*) FROM water_migrations").Scan(&count))
-		if count != 9 {
-			t.Fatalf("expected nine recorded migrations, got %d", count)
+		if count != 10 {
+			t.Fatalf("expected ten recorded migrations, got %d", count)
+		}
+	})
+}
+
+func TestUpgradeEndpointType(t *testing.T) {
+	withCatalog(t, func(t *testing.T, db *sql.DB, s postgres.Store) {
+		ctx := t.Context()
+		// Recreate the 009 shape in the disposable schema with an existing endpoint.
+		_, err := db.ExecContext(ctx, `ALTER TABLE endpoints DROP COLUMN attributes, DROP COLUMN type_publication_id;
+ DELETE FROM water_migrations WHERE name='010_endpoint_type.sql';
+ INSERT INTO modules(project_id,name,active_from) VALUES ('P','legacy',now());
+ INSERT INTO endpoints(module_id,name,method,path,description,active_from)
+ SELECT id,'legacy','GET','/old','',active_from FROM modules WHERE project_id='P'`)
+		requireDirectorySQL(t, err)
+		requireDirectorySQL(t, migrations.Apply(ctx, db))
+		requireDirectorySQL(t, migrations.Apply(ctx, db))
+		old, err := s.ReadEndpoint(ctx, "P", 1, 1)
+		requireDirectorySQL(t, err)
+		if old.Path != "/old" || old.Attributes != nil || old.TypePublication != "" {
+			t.Fatal(old)
 		}
 	})
 }

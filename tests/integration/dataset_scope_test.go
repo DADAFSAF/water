@@ -107,3 +107,30 @@ func (h datasetHTTP) call(t *testing.T, token, method, path string, body any, wa
 	requireDirectorySQL(t, json.Unmarshal(response.Body.Bytes(), &got))
 	return got
 }
+
+func TestDatasetReferenceRoundTrip(t *testing.T) {
+	withCatalog(t, func(t *testing.T, db *sql.DB, s postgres.Store) {
+		h, token, _ := datasetRouter(t, s)
+		form := map[string]any{
+			"yaml": "namespace: P\nsubject: sample\nidentity: [id]", "revision": 0,
+			"datasets": []any{map[string]any{"dataset": "_facts", "adapter": "postgres", "source_ref": "pg", "resource_ref": "daily", "version": "v1", "fields": map[string]string{"project_id": "project"}}},
+		}
+		id := h.call(t, token, "POST", "/v1/projects/P/definitions/sample/draft", form, 200)["definition_id"].(string)
+		path := "/v1/projects/P/definitions/" + id + "/publications"
+		pub := h.call(t, token, "POST", path, map[string]any{"revision": 1, "request_id": "publish"}, 201)["publication_id"].(string)
+		read := "/v1/projects/P/publications/" + pub + "/dataset-bindings/_facts"
+		original := h.call(t, token, "GET", read, nil, 200)
+		if original["dataset"] != "_facts" {
+			t.Fatal(original)
+		}
+		// A valid per-row digest must also agree with the immutable version.
+		_, err := db.ExecContext(t.Context(), `UPDATE definition_versions SET validation=jsonb_set(validation,'{binding_digests,_facts}','"other"') WHERE definition_id=$1`, id)
+		requireDirectorySQL(t, err)
+		h.call(t, token, "GET", read, nil, 422)
+		_, err = db.ExecContext(t.Context(), `UPDATE definition_versions SET validation=validation-'binding_digests' WHERE definition_id=$1`, id)
+		requireDirectorySQL(t, err)
+		if got := h.call(t, token, "GET", read, nil, 200); got["binding_id"] != original["binding_id"] {
+			t.Fatal(got)
+		}
+	})
+}

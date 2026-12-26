@@ -50,8 +50,8 @@ func TestSharedIndexPages(t *testing.T) {
 		writeLogs(t, w, name, ids)
 	}))
 	defer server.Close()
-	raw := fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs","project_field":"service.name","project_value":"svc-p"},
- {"scope":"Q","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs","project_field":"service.name","project_value":"svc-q"}]`, server.URL, server.URL)
+	raw := fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"live_paging":true,"index":"logs","project_field":"service.name","project_value":"svc-p"},
+ {"scope":"Q","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"live_paging":true,"index":"logs","project_field":"service.name","project_value":"svc-q"}]`, server.URL, server.URL)
 	registry, err := NewRegistry(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestSharedIndexPages(t *testing.T) {
 func checkAmbiguousService(t *testing.T, raw, origin string) {
 	t.Helper()
 	ambiguous := strings.Replace(raw, "svc-q", "svc-p", 1)
-	third := fmt.Sprintf(`,{"scope":"R","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs","project_field":"service.name","project_value":"svc-r"}]`, origin)
+	third := fmt.Sprintf(`,{"scope":"R","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"live_paging":true,"index":"logs","project_field":"service.name","project_value":"svc-r"}]`, origin)
 	registry, err := NewRegistry(strings.TrimSuffix(ambiguous, "]") + third)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestDedicatedIndex(t *testing.T) {
 		writeLogs(t, w, "", []string{"one"})
 	}))
 	defer server.Close()
-	entry := fmt.Sprintf(`{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"single","dedicated":true}`, server.URL)
+	entry := fmt.Sprintf(`{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"live_paging":true,"index":"single","dedicated":true}`, server.URL)
 	if _, err := NewRegistry("[" + entry + "," + strings.Replace(entry, `"P"`, `"Q"`, 1) + "]"); err == nil {
 		t.Fatal("duplicate ownership")
 	}

@@ -1,12 +1,11 @@
 package httpobs
 
 import (
-	"encoding/json"
 	"errors"
 	"net/url"
-	"strings"
 
 	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
@@ -23,6 +22,7 @@ type registration struct {
 	Authoritative bool   `json:"authoritative"`
 	Snapshots     string `json:"snapshots"`
 	MemberSums    bool   `json:"member_sums"`
+	Analysis      bool   `json:"analysis"`
 }
 
 // Registry contains read-only endpoints configured by the service operator.
@@ -31,9 +31,7 @@ type Registry struct{ readers map[sourceKey]*Reader }
 // NewRegistry validates the deployment allowlist and creates reusable readers.
 func NewRegistry(config string) (*Registry, error) {
 	var entries []registration
-	dec := json.NewDecoder(strings.NewReader(config))
-	dec.DisallowUnknownFields()
-	if !json.Valid([]byte(config)) || dec.Decode(&entries) != nil || len(entries) == 0 {
+	if !jsoncheck.Decode([]byte(config), &entries, jsoncheck.NonNull) || len(entries) == 0 {
 		return nil, errors.New("invalid HTTP source registry")
 	}
 	registry := &Registry{readers: make(map[sourceKey]*Reader, len(entries))}
@@ -67,14 +65,18 @@ func (r *Registry) add(e registration) error {
 	}
 	reader.snapshots = e.Snapshots
 	reader.memberSums = e.MemberSums
+	reader.analysis = e.Analysis
 	r.readers[key] = reader
 	return nil
 }
 
 // Resolve matches the whole binding, including project, path and contract.
 func (r *Registry) Resolve(scope string, b catalog.HTTPBinding) (source.ObservationReader, error) {
+	if r == nil {
+		return nil, ErrUnconfigured
+	}
 	reader := r.readers[sourceKey{scope, b.Service, b.Path, b.Contract}]
-	if reader == nil || (b.MemberSum != nil && !reader.memberSums) {
+	if reader == nil || (b.Analysis != nil && !reader.analysis) || (b.MemberSum != nil && !reader.memberSums) {
 		return nil, ErrUnconfigured
 	}
 	return reader, nil

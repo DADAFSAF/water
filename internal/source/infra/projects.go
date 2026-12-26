@@ -56,10 +56,24 @@ func checkProject(body io.Reader, id string) (bool, error) {
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	var row struct {
-		ID string `json:"project_id"`
+		ID registrationID `json:"project_id"`
 	}
-	if err != nil || len(data) > limit || json.Unmarshal(data, &row) != nil || row.ID != id {
+	if err != nil || len(data) > limit || json.Unmarshal(data, &row) != nil || row.ID.value != id {
 		return false, errors.New("invalid Infra registration response")
 	}
 	return true, nil
+}
+
+// A registration has one identity. Reject duplicates before encoding/json can
+// overwrite the first value, including escaped and case-folded field aliases.
+type registrationID struct {
+	value string
+}
+
+// UnmarshalJSON accepts exactly one non-empty string for the project ID.
+func (id *registrationID) UnmarshalJSON(data []byte) error {
+	if id.value != "" || json.Unmarshal(data, &id.value) != nil || id.value == "" {
+		return errors.New("invalid or repeated project_id")
+	}
+	return nil
 }

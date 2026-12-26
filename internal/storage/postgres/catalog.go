@@ -44,10 +44,7 @@ func (s Store) SaveProjectDraft(ctx context.Context, actor, code string, src []b
 }
 
 func (s Store) saveDraft(ctx context.Context, actor, code string, value draft, rev int64, projectOnly bool) (string, error) {
-	d, err := semantic.Parse([]byte(value.YAML))
-	if projectOnly && (err != nil || d.Namespace != value.Bindings.Scope) {
-		return "", catalog.ErrInvalidProjectDraft
-	}
+	d, err := validateDeclaration(value, projectOnly)
 	if err != nil {
 		return "", err
 	}
@@ -120,12 +117,13 @@ func (s Store) switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, 
 			return "", err
 		}
 	}
-	version, err := resolveVersion(ctx, tx, c, raw)
+	digests := bindingDigests(raw.Bindings)
+	version, reused, err := resolveVersion(ctx, tx, c, raw, digests)
 	if err != nil {
 		return "", err
 	}
 	if raw.Bindings != nil {
-		if err := publishBindings(ctx, tx, version, *raw.Bindings); err != nil {
+		if err := publishBindings(ctx, tx, version, *raw.Bindings, reused, digests); err != nil {
 			return "", err
 		}
 	}
@@ -160,21 +158,22 @@ func lockDraft(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bo
 	if current != c.ExpectedPublication || rev != c.Revision {
 		return value, catalog.ErrConflict
 	}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return value, err
+	if c.RollbackTo != "" {
+		return value, nil
 	}
-	if c.RollbackTo == "" && value.Bindings != nil && (value.Bindings.Scope != c.Scope || value.Bindings.Validate() != nil) {
+	if !decodeStoredDraft(raw, &value) || value.Bindings != nil && value.Bindings.Scope != c.Scope {
 		return value, catalog.ErrInvalidBinding
 	}
 	return value, nil
 }
 
-func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw draft) (string, error) {
-	var version string
-	rev := c.Revision
+func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw draft, digests map[string]string) (string, bool, error) {
 	d, err := semantic.Parse([]byte(raw.YAML))
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if raw.Bindings != nil && !raw.Bindings.AcceptsDefinition(d) {
+		return "", false, catalog.ErrInvalidBinding
 	}
 	snapshot := struct {
 		semantic.Definition
@@ -185,16 +184,35 @@ func resolveVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, raw draft
 	}
 	body, err := json.Marshal(snapshot)
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	return storeVersion(ctx, tx, c, body, digests)
+}
+
+// Persist the directory separately from the semantic body, preserving its
+// historical digest. An unbound lifecycle definition has an empty directory.
+func storeVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, body []byte, frozen map[string]string) (string, bool, error) {
+	raw, err := json.Marshal(frozen)
+	if err != nil {
+		return "", false, err
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(body))
-	// One immutable version per draft, reusable across scopes.
-	_, e := tx.ExecContext(ctx, "INSERT INTO definition_versions(definition_id,version_no,draft_rev,body,validation,digest,author_ref) VALUES($1,$2,$2,$3,'{\"schema\":true}',$4,$5) ON CONFLICT(definition_id,draft_rev) DO NOTHING", c.Definition, rev, body, digest, c.Actor)
-	if e != nil {
-		return "", e
+	_, err = tx.ExecContext(ctx, `INSERT INTO definition_versions(definition_id,version_no,draft_rev,body,validation,digest,author_ref)
+ VALUES($1,$2,$2,$3,jsonb_build_object('schema',true,'binding_digests',$6::jsonb),$4,$5)
+ ON CONFLICT(definition_id,draft_rev) DO NOTHING`, c.Definition, c.Revision, body, digest, c.Actor, raw)
+	if err != nil {
+		return "", false, err
 	}
-	e = tx.QueryRowContext(ctx, "SELECT id FROM definition_versions WHERE definition_id=$1 AND draft_rev=$2 AND digest=$3", c.Definition, rev, digest).Scan(&version)
-	return version, e
+	var version string
+	var reused bool
+	err = tx.QueryRowContext(ctx, `SELECT v.id, EXISTS(
+ SELECT 1 FROM publications p WHERE p.version_id=v.id AND p.scope_ref=$4)
+ FROM definition_versions v WHERE v.definition_id=$1 AND v.draft_rev=$2 AND v.digest=$3
+ AND (NOT (v.validation ? 'binding_digests') OR v.validation->'binding_digests'=$5::jsonb)`, c.Definition, c.Revision, digest, c.Scope, raw).Scan(&version, &reused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, catalog.ErrInvalidBinding
+	}
+	return version, reused, err
 }
 
 func activate(ctx context.Context, tx *sql.Tx, c catalog.Change, version string) (string, error) {
@@ -252,4 +270,18 @@ func (s Store) validateTemplatePublication(d catalog.BoundDraft) error {
 		return s.ValidateTemplates(d)
 	}
 	return nil
+}
+
+func validateDeclaration(value draft, projectOnly bool) (semantic.Definition, error) {
+	d, err := semantic.Parse([]byte(value.YAML))
+	if projectOnly && (err != nil || d.Namespace != value.Bindings.Scope) {
+		return d, catalog.ErrInvalidProjectDraft
+	}
+	if err != nil {
+		return d, err
+	}
+	if value.Bindings != nil && !value.Bindings.AcceptsDefinition(d) {
+		return d, catalog.ErrInvalidBinding
+	}
+	return d, nil
 }

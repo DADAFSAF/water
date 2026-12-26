@@ -131,7 +131,13 @@ func verifyTemplateHTTP(t *testing.T, store postgres.Store, r *pg.CountRegistry,
 	d := transport.Directory{Store: store, Bindings: store, CountSources: r, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
 	h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: token, Directory: true, Queries: true}}, nil, nil, nil)}
 	prefix := "/v1/projects/P/"
-	generated := h.call(t, token, "POST", prefix+"sql-templates/generate", map[string]any{"binding": b, "fields": b.Query.Fields}, 200)
+	offline := d
+	offline.CountSources = nil
+	clients := []transport.Client{{Name: "reader", Scope: "P", Token: token, Directory: true, Queries: true}}
+	absent := datasetHTTP{offline.Routes(store, nil, clients, nil, nil, nil)}
+	input := map[string]any{"binding": b, "fields": b.Query.Fields}
+	absent.call(t, token, "POST", prefix+"sql-templates/generate", input, 503)
+	generated := h.call(t, token, "POST", prefix+"sql-templates/generate", input, 200)
 	if generated["generated_sql"] != b.Query.Generated {
 		t.Fatal(generated)
 	}
@@ -142,8 +148,13 @@ func verifyTemplateHTTP(t *testing.T, store postgres.Store, r *pg.CountRegistry,
 	query["page"] = 2
 	h.call(t, token, "POST", prefix+"sql-templates/preview", query, 400)
 	query["page"] = 1
+	absent.call(t, token, "POST", prefix+"sql-templates/preview", query, 503)
 	preview := h.call(t, token, "POST", prefix+"sql-templates/preview", query, 200)
 	delete(query, "binding")
+	missing := absent.call(t, token, "POST", prefix+"definitions/"+id+"/sql-results/rows", query, 503)
+	if missing["code"] != "source_unconfigured" || missing["rows"] != nil {
+		t.Fatal(missing)
+	}
 	current := h.call(t, token, "POST", prefix+"definitions/"+id+"/sql-results/rows", query, 200)
 	if current["publication_id"] != pub || fmt.Sprint(preview["rows"]) != "[[first] [second]]" || fmt.Sprint(preview["rows"]) != fmt.Sprint(current["rows"]) {
 		t.Fatal(preview, current)

@@ -92,6 +92,10 @@ func runStatus(runs *task.Runner, cancel bool) http.HandlerFunc {
 		defer stop()
 		id := r.PathValue("id")
 		snapshot, err := lookup(ctx, r.PathValue("client"), r.PathValue("scope"), id)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			fail(w, r, "run access timeout", http.StatusGatewayTimeout)
+			return
+		}
 		if err != nil {
 			fail(w, r, "run unavailable", http.StatusNotFound)
 			return

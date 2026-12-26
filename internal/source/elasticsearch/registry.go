@@ -1,7 +1,6 @@
 package elasticsearch
 
 import (
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -9,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
@@ -16,6 +16,7 @@ import (
 var ErrUnconfigured = errors.New("configured Elasticsearch source unavailable")
 
 type resource struct {
+	Live         bool   `json:"live_paging,omitempty"`
 	Dedicated    bool   `json:"dedicated,omitempty"`
 	ProjectField string `json:"project_field,omitempty"`
 	ProjectValue string `json:"project_value,omitempty"`
@@ -43,9 +44,7 @@ var indexName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 // NewRegistry validates deployment resources once and installs read-only clients.
 func NewRegistry(raw string) (*Registry, error) {
 	var items []resource
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if !json.Valid([]byte(raw)) || dec.Decode(&items) != nil || len(items) == 0 {
+	if !jsoncheck.Decode([]byte(raw), &items, jsoncheck.NonNull) || len(items) == 0 {
 		return nil, errors.New("invalid Elasticsearch source registry")
 	}
 	out := &Registry{resources: make(map[resourceKey]Reader, len(items))}
@@ -67,7 +66,7 @@ func (r *Registry) add(item resource) error {
 		return errors.New("invalid Elasticsearch endpoint")
 	}
 	key := resourceKey{item.Scope, item.Source, item.Resource, item.Version}
-	if key.scope == "" || key.source == "" || key.resource == "" || key.version == "" {
+	if !catalog.ValidRegistration(key.scope, key.source, key.resource, key.version) {
 		return errors.New("missing Elasticsearch resource reference")
 	}
 	if _, exists := r.resources[key]; exists {
@@ -82,7 +81,7 @@ func (r *Registry) add(item resource) error {
 	}
 	u.Path = "/" + item.Index + "/_search"
 	u.RawQuery = "allow_partial_search_results=false"
-	if item.Dedicated && (item.ProjectField != "" || item.ProjectValue != "") || item.ProjectValue != "" && item.ProjectField == "" {
+	if strings.TrimSpace(item.ProjectField) != item.ProjectField || strings.TrimSpace(item.ProjectValue) != item.ProjectValue || item.Dedicated && (item.ProjectField != "" || item.ProjectValue != "") || item.ProjectValue != "" && item.ProjectField == "" {
 		return errors.New("invalid Elasticsearch project mapping")
 	}
 	value := item.ProjectValue
@@ -90,7 +89,11 @@ func (r *Registry) add(item resource) error {
 		value = item.Scope
 	}
 	u.Host = strings.ToLower(u.Host)
-	r.resources[key] = Reader{registration: registeredResource{item.Source, item.Resource, item.Version},
+	var sessions *pitSessions
+	if !item.Live {
+		sessions = &pitSessions{base: u.Scheme + "://" + u.Host, index: item.Index, entries: make(map[string]pitState)}
+	}
+	r.resources[key] = Reader{pit: sessions, registration: registeredResource{item.Source, item.Resource, item.Version},
 		dedicated: item.Dedicated, projectField: item.ProjectField, projectValue: value, endpoint: u.String(), project: item.Scope, client: readClient(), credential: credential}
 	return nil
 }
@@ -127,7 +130,10 @@ func (r *Registry) validateOwnership() error {
 
 // Resolve requires the full published scope and binds the declared field mapping.
 func (r *Registry) Resolve(project string, b catalog.DatasetBinding) (source.ObservationReader, error) {
-	reader, ok := r.resources[resourceKey{project, b.Source, b.Resource, b.Version}]
+	if b.Adapter != "elasticsearch" || b.Validate() != nil {
+		return nil, catalog.ErrInvalidBinding
+	}
+	reader, ok := r.resource(resourceKey{project, b.Source, b.Resource, b.Version})
 	if !ok {
 		return nil, ErrUnconfigured
 	}
@@ -136,10 +142,8 @@ func (r *Registry) Resolve(project string, b catalog.DatasetBinding) (source.Obs
 	}
 	f := b.Fields
 	column := f["project_id"]
-	if reader.dedicated != (column == catalog.DedicatedScope) || reader.projectField != "" && column != reader.projectField {
-		return nil, catalog.ErrProjectMapping
-	}
-	if (column == "service.name" || strings.HasPrefix(column, "service.name.")) && reader.projectField == "" {
+	serviceName := column == "service.name" || strings.HasPrefix(column, "service.name.")
+	if reader.dedicated != (column == catalog.DedicatedScope) || reader.projectField != "" && column != reader.projectField || serviceName && reader.projectField == "" {
 		return nil, catalog.ErrProjectMapping
 	}
 	reader.fields = fields{Project: f["project_id"], Object: f["object_id"], Record: f["record_id"], Occurred: f["occurred_at_us"], Available: f["available_at_us"], Revision: f["revision"], Message: f["message"], Module: f["module_id"], Endpoint: f["endpoint_id"], EndpointName: f["endpoint_name"]}
@@ -152,4 +156,12 @@ func (r *Registry) Resolve(project string, b catalog.DatasetBinding) (source.Obs
 		seen[name] = true
 	}
 	return reader, nil
+}
+
+func (r *Registry) resource(key resourceKey) (Reader, bool) {
+	if r == nil {
+		return Reader{}, false
+	}
+	v, ok := r.resources[key]
+	return v, ok
 }

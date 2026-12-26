@@ -21,9 +21,12 @@ func TestElapsedReasonRequiresEvidence(t *testing.T) {
 	one := strings.Replace(page, "[]", "["+row+"]", 1)
 	pair := func(second string) string { return strings.Replace(page, "[]", "["+row+","+second+"]", 1) }
 	conflict := pair(strings.Replace(row, ":10", ":11", 1))
+	newer := strings.Replace(row, `"revision":1`, `"revision":2`, 1)
+	olderConflict := strings.Replace(conflict, "]", ","+newer+"]", 1)
 	ambiguous := pair(strings.Replace(row, `"r"`, `"b"`, 1))
 	for _, tc := range []struct{ reason, valid, invalid string }{
 		{"conflicting_revision", conflict, pair(row)},
+		{"conflicting_revision", olderConflict, pair(newer)},
 		{"ambiguous_observation", ambiguous, conflict},
 		{"missing_observation", page, strings.Replace(page, "present", "unknown", 1)},
 		{"object_unknown", strings.Replace(page, "present", "unknown", 1), page},

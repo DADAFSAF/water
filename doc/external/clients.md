@@ -45,7 +45,7 @@ Get-Content -Raw testdata/lifecycle/request.json | go run ./cmd/water query --mo
 Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cmd/water query --mode member-sum
 ```
 
-有请求体的操作从标准输入读取一份最多 1 MiB 的 UTF-8 JSON。成功时标准输出保留服务端 JSON。HTTP 状态与 `X-Request-ID` 写入标准错误，失败时退出非零。业务请求设置 `Accept: application/json`，处理器拒绝请求时返回 `code`、`message` 和 `status`。发布和回退请求体的 `request_id` 由调用方提供，用于关联审计记录，与每次请求的追踪 ID 独立。响应丢失时先核对发布历史，重复提交可能因预期发布 ID 已变化而返回 409。
+普通请求体从标准输入读取一份最多 1 MiB 的 UTF-8 JSON 对象。批量导入先按下文解析 OpenAPI 文档，再检查转换后的请求体大小。成功时标准输出保留服务端 JSON。CLI 按内置契约核对操作的成功状态码和 application/json 媒体类型。普通成功响应最多 64 MiB，完整读到单个合法的 UTF-8 JSON 对象后，按内置 OpenAPI 核对顶层必填字段及其 JSON 类型。允许为空的值仍须保留字段。分析响应须匹配一个分支。通过后按原字节输出，不重排字段，不把大整数转换为浮点数。嵌套业务规则和证据另由服务端及独立复核器核对。异步回执和任务状态另按下文限制。响应中断、超时或格式不符时不输出残缺正文，也不自动重发。HTTP 状态与 `X-Request-ID` 写入标准错误，失败时退出非零。业务请求设置 `Accept: application/json`，处理器拒绝请求时返回 `code`、`message` 和 `status`。发布和回退请求体的 `request_id` 由调用方提供，用于关联审计记录，与每次请求的追踪 ID 独立。响应丢失时先核对发布历史，重复提交可能因预期发布 ID 已变化而返回 409。
 
 - `catalog PROJECT [BEFORE] [--limit N]` 列出耗时发布，每次读取一页。默认 30 条，页长可选 1 至 100。下一页使用上页的 `next_before`，缺少该字段时停止。项目查询需匹配 scope 并具备 queries。配置管理需 directory，试算需两者同时开启。
 - `model show PROJECT CODE` 读取草稿，`model import PROJECT CODE` 提交保存请求，`model preview PROJECT CODE` 提交耗时试算请求，`model publish PROJECT DEFINITION_ID` 提交含修订号和幂等键的发布请求。输入模型见 [OpenAPI](openapi.json)。
@@ -55,7 +55,7 @@ Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cm
 - 使用 `query --mode snapshot PROJECT PUBLICATION DATASET` 回看时可提交 `{"object_id":"X","at_us":36000000000,"as_of_us":36300000000}`。省略两个时间字段读取最新可见状态，不能使用 `null` 代替省略。详情与原始观测对账时沿用响应的可知截止，核对同一发布、数据集、绑定编号和摘要。参见[对象快照](README.md#对象快照)。
 - `analyze PROJECT DEFINITION_ID DATASET` 提交[业务日趋势请求](README.md#按业务日对比请求数)。
 - `run start KEY` 提交演化任务并指定异步模式。CLI 只接受 HTTP 202 和仅含 `run_id` 的 JSON 回执。与工作台一致，编号为 1 至 128 个英文字母、数字、下划线或连字符。CLI 最多接受 4 KiB 的回执。遇到同步 200 或无效回执时以非零状态退出，标准输出为空，不自动重发。重试同一请求时复用同一幂等键。用返回的 ID 执行 `run show ID` 或 `run cancel ID`。任务失败时核对 [PG 轨迹的起点与覆盖](README.md#pg-轨迹的起点与覆盖)中的 `problem.code`。仅在 `coverage.complete` 为真时使用返回的 `closed_intervals`，缺少闭合区间时无法确认完整耗时。
-- `run show ID` 与 `run cancel ID` 仅接受 HTTP 200。CLI 在输出前核对任务编号、状态及对应字段，拒绝顶层重复键。响应上限为服务端 2 MiB 任务载荷另加 4 KiB 外层字段。失败任务必须带 `problem.code`，成功任务必须带结果，其余状态不带两者。取消请求可能读到已完成的原结果。CLI 检查演化结果中的算法版本和四项摘要格式、参与变化的时间边界、排除原因及覆盖声明。部分覆盖时允许返回已确认的变化，禁止附带闭合耗时。检查不含原始输入重放或摘要重算。无效响应不写标准输出，保留原 ID 重读，勿重新提交。
+- `run show ID` 与 `run cancel ID` 仅接受 HTTP 200。CLI 在输出前核对任务编号、状态及对应字段，拒绝各层对象中的重复键。响应上限为服务端 2 MiB 任务载荷另加 4 KiB 外层字段。失败任务必须带 `problem.code`，成功任务必须带结果，其余状态不带两者。取消请求可能读到已完成的原结果。CLI 检查演化结果中的算法版本和四项摘要格式、参与变化的时间边界、排除原因及覆盖声明。部分覆盖时允许返回已确认的变化，禁止附带闭合耗时。检查不含原始输入重放或摘要重算。无效响应不写标准输出，保留原 ID 重读，勿重新提交。
 
 ### 按定义查询耗时与指定发布复查
 
@@ -167,7 +167,7 @@ $spec | go run ./cmd/water endpoints preview demo 12 0
 $spec | go run ./cmd/water endpoints import demo 12 0
 ```
 
-CLI 从单份 OpenAPI 3 JSON 或 YAML 提取内联 paths 下的 HTTP 操作。优先取 summary 为名称，其次为 operationId、方法加路径。保留 description。忽略 servers 和参数定义，不读取外部引用，不执行被登记的接口。路径或操作使用引用时请先展开。单份输入最多 8 MiB，提取后每批 1 至 500 项，请求体最多 1 MiB。批内重复操作直接拒绝。
+CLI 从单份 OpenAPI 3 JSON 或 YAML 提取内联 paths 下的 HTTP 操作。版本字段须采用三段数字格式（如 `3.0.3`、`3.1.0`），不接受 `3.0` 或 `3.bad`。操作中即便 `$ref` 为空字符串或 null 也须先展开或移除。CLI 仅校验登记所需的文档子集。优先取 summary 为名称，其次为 operationId、方法加路径。保留 description。忽略 servers 和参数定义，不读取外部引用，不执行被登记的接口。路径或操作使用引用时请先展开。单份输入最多 8 MiB，提取后每批 1 至 500 项，请求体最多 1 MiB。批内重复操作直接拒绝。
 
 两个命令都调用 `POST /v1/projects/{project}/modules/{module}/endpoint-imports`。预览使用 `apply=false`，显式提交使用 `apply=true`。例子如下。
 

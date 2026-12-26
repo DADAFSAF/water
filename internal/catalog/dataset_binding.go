@@ -33,13 +33,14 @@ type DatasetMapping struct {
 // Validate checks registered references, adapter type and field mappings.
 func (b DatasetBinding) Validate() error {
 	if (b.Adapter != "postgres" && b.Adapter != "elasticsearch") ||
-		!reference(b.Dataset) || !reference(b.Source) || !reference(b.Resource) || !reference(b.Version) {
+		!ValidDataset(b.Dataset) || !reference(b.Source) || !reference(b.Resource) || !reference(b.Version) {
 		return ErrInvalidBinding
 	}
 	if len(b.Fields) > 64 || b.Fields["project_id"] == "" {
 		return ErrInvalidBinding
 	}
-	if !b.validTemplates() {
+	isCount := b.Adapter == "postgres" && b.Fields["occurred_at_us"] != "" && b.Fields["available_at_us"] != ""
+	if !b.validTemplates() || (isCount && !b.ValidOutcomeMapping()) {
 		return ErrInvalidBinding
 	}
 	for logical, physical := range b.Fields {
@@ -51,6 +52,16 @@ func (b DatasetBinding) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidOutcomeMapping checks the two independent flags and optional raw code
+// used by PostgreSQL counts. A count-only dataset may omit all three.
+func (b DatasetMapping) ValidOutcomeMapping() bool {
+	known, failed, raw := b.Fields["outcome_known"], b.Fields["outcome_failed"], b.Fields["outcome_raw"]
+	if known == "" {
+		return failed == "" && raw == ""
+	}
+	return failed != "" && known != failed && raw != known && raw != failed
 }
 
 // PublishedDatasetBinding includes the identity and digest of a released binding.

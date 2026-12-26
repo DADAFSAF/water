@@ -24,6 +24,7 @@ const (
 	receiptOriginal int32 = iota
 	receiptAvailable
 	receiptFailed
+	receiptNullCoverage
 	receiptBlocked
 )
 
@@ -40,6 +41,13 @@ func (p *elapsedRefreshProbe) serve(w http.ResponseWriter, r *http.Request, samp
 		sample.serve(w, withReceiptPath(r))
 	case receiptFailed:
 		http.Error(w, "source unavailable", http.StatusServiceUnavailable)
+	case receiptNullCoverage:
+		var page map[string]any
+		if json.Unmarshal(sample.Receipt, &page) != nil {
+			return false
+		}
+		page["coverage"] = map[string]any{"complete": true, "missing_partitions": nil}
+		_ = json.NewEncoder(w).Encode(page)
 	case receiptBlocked:
 		close(p.entered)
 		<-r.Context().Done()
@@ -59,7 +67,7 @@ func withReceiptPath(r *http.Request) *http.Request {
 func (p *elapsedRefreshProbe) verify(t *testing.T, s listingServer, sample mallObservation, path, pub string) {
 	t.Helper()
 	query := mallElapsedRequest(sample)
-	for _, mode := range []int32{receiptAvailable, receiptFailed, receiptAvailable} {
+	for _, mode := range []int32{receiptAvailable, receiptFailed, receiptNullCoverage, receiptAvailable} {
 		p.mode.Store(mode)
 		got := s.mallCall(t, path, query, 200)
 		if got["publication_id"] != pub {
@@ -68,9 +76,16 @@ func (p *elapsedRefreshProbe) verify(t *testing.T, s listingServer, sample mallO
 		if mode == receiptAvailable && got["elapsed_us"] != float64(sample.Seconds*1000000) {
 			t.Fatal("refresh failed to read receipt", got)
 		}
-		if mode == receiptFailed && (got["elapsed_us"] != nil || got["reason"] != "incomplete_evidence") {
+		if mode != receiptAvailable && (got["elapsed_us"] != nil || got["reason"] != "incomplete_evidence") {
 			t.Fatal("failure reused the previous value", got)
 		}
+	}
+	p.mode.Store(receiptNullCoverage)
+	direct := mallElapsedRequest(sample)
+	direct["limit"] = 200
+	bad := s.mallCall(t, mallRoot+"/publications/"+pub+"/observations/receipt", direct, 502)
+	if bad["code"] != "field_drift" || bad["page"] != nil {
+		t.Fatal("invalid coverage yielded a page", bad)
 	}
 	p.mode.Store(receiptBlocked)
 	p.cancelRead(t, s, path, query)

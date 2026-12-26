@@ -27,7 +27,8 @@ func TestLateRequestTimeRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	visible := requestTime(10, 5, 0)
-	rows := []metric.TimedSample{{AvailableUS: &visible, TimesUS: map[string]int64{"started": requestTime(9, 59, 59), "completed": requestTime(10, 0, 2)},
+	started, completed := requestTime(9, 59, 59), requestTime(10, 0, 2)
+	rows := []metric.TimedSample{{AvailableUS: &visible, TimesUS: map[string]*int64{"started": &started, "completed": &completed},
 		Thing: model.Thing{Ref: model.ObjectRef{Namespace: "demo", TypeCode: "endpoint", Key: []model.KeyPart{{Name: "id", Value: "101"}}}}}}
 	roles := semantic.TimeRoles{Default: "started", Allowed: []string{"started", "completed"}}
 	for _, tc := range []struct {
@@ -53,7 +54,7 @@ func TestLateRequestTimeRoles(t *testing.T) {
 			}
 		})
 	}
-	rows[0].TimesUS["started"] = split
+	rows[0].TimesUS["started"] = &split
 	checkBoundary(t, roles, rows, morning, after, visible)
 }
 
@@ -87,7 +88,7 @@ func TestEpochAndMissingTime(t *testing.T) {
 	}
 	zero := int64(0)
 	rows := []metric.TimedSample{
-		{AvailableUS: &zero, TimesUS: map[string]int64{"started": 0}},
+		{AvailableUS: &zero, TimesUS: map[string]*int64{"started": &zero}},
 		{AvailableUS: &zero},
 		{},
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/DADAFSAF/water/internal/catalog"
 	"gopkg.in/yaml.v3"
 )
+
+var openAPIVersion = regexp.MustCompile(`^3\.[0-9]+\.[0-9]+$`)
 
 type apiDocument struct {
 	OpenAPI string                          `yaml:"openapi"`
@@ -61,7 +64,7 @@ func parseEndpoints(in io.Reader) ([]catalog.EndpointSpec, error) {
 	}
 	var doc apiDocument
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	if dec.Decode(&doc) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || !strings.HasPrefix(doc.OpenAPI, "3.") {
+	if dec.Decode(&doc) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || !openAPIVersion.MatchString(doc.OpenAPI) {
 		return nil, errors.New("expected one OpenAPI 3 JSON or YAML document")
 	}
 	var items []catalog.EndpointSpec
@@ -86,12 +89,12 @@ func parseEndpoints(in io.Reader) ([]catalog.EndpointSpec, error) {
 
 func operationMetadata(path, key string, node yaml.Node) (catalog.EndpointSpec, error) {
 	var meta struct {
-		ID          string `yaml:"operationId"`
-		Summary     string `yaml:"summary"`
-		Description string `yaml:"description"`
-		Ref         string `yaml:"$ref"`
+		ID          string    `yaml:"operationId"`
+		Summary     string    `yaml:"summary"`
+		Description string    `yaml:"description"`
+		Ref         yaml.Node `yaml:"$ref"`
 	}
-	if key == "$ref" || node.Kind != yaml.MappingNode || node.Decode(&meta) != nil || meta.Ref != "" {
+	if key == "$ref" || node.Kind != yaml.MappingNode || node.Decode(&meta) != nil || meta.Ref.Kind != 0 {
 		return catalog.EndpointSpec{}, errors.New("expected inline path and operation metadata")
 	}
 	method := strings.ToUpper(key)

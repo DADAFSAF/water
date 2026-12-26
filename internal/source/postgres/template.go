@@ -26,10 +26,10 @@ func contractRequest(filters []string) Request {
 }
 
 func (r *CountRegistry) templatePlan(scope string, b catalog.DatasetBinding, fields, filters []string, q Request) (Plan, Binding, error) {
-	if r == nil || b.Adapter != "postgres" || b.Validate() != nil || q.AsOfUS == nil {
+	if b.Adapter != "postgres" || b.Validate() != nil || q.AsOfUS == nil {
 		return Plan{}, Binding{}, catalog.ErrInvalidBinding
 	}
-	v, ok := r.resources[countKey{scope, b.Source, b.Resource, b.Version}]
+	v, ok := r.resource(scope, b)
 	if !ok {
 		return Plan{}, Binding{}, ErrAggregateUnconfigured
 	}

@@ -4,7 +4,6 @@ package transport
 import (
 	"context"
 	"crypto/rand"
-
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,8 @@ import (
 	"github.com/DADAFSAF/water/internal/core/observation"
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/core/timeline"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
+	"github.com/DADAFSAF/water/internal/source"
 	"github.com/DADAFSAF/water/internal/task"
 )
 
@@ -34,6 +35,7 @@ type query struct {
 	Events      []observation.Event
 	Coverage    observation.Coverage
 	At          time.Time
+	AsOfUS      json.RawMessage `json:"as_of_us,omitempty"`
 }
 
 // Handler restricts publication reads to a server-configured scope.
@@ -67,21 +69,25 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 	mux := http.NewServeMux()
 	documentation(mux)
 	directory.register(mux, keys)
+	// A restart may remove a source registration while its publication still exists.
+	// Resolve each binding after authorization so reads retain their failure contract.
 	if directory.Bindings != nil {
 		mux.HandleFunc(elapsedPublicationsPattern, keys.protect(directory.listElapsedPublications))
-	}
-	if directory.Bindings != nil && (directory.ObservationSources != nil || directory.SearchSources != nil) {
+		mux.HandleFunc(analysisPattern, keys.protect(directory.analyze(store)))
 		mux.HandleFunc(boundObservationsPattern, keys.protect(directory.readBoundObservations))
 		mux.HandleFunc(snapshotPattern, keys.protect(directory.readSnapshot))
 		mux.HandleFunc(currentObservationsPattern, keys.protect(directory.readBoundObservations))
-		if directory.ObservationSources != nil {
-			mux.HandleFunc(publishedMembersPattern, keys.protect(directory.readPublishedMembers))
-		}
-	}
-	if directory.Bindings != nil && (directory.ObservationSources != nil || directory.CountSources != nil) {
+		mux.HandleFunc(publishedMembersPattern, keys.protect(directory.readPublishedMembers))
 		mux.HandleFunc(elapsedPattern, keys.protect(directory.measureElapsed))
 		mux.HandleFunc(currentElapsedPattern, keys.protect(directory.measureElapsed))
 		mux.HandleFunc(elapsedPreviewPattern, keys.protect(directory.previewElapsed))
+		mux.HandleFunc(boundCountPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(currentCountPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(trendPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(currentCountDetailsPattern, keys.protect(directory.readBoundCount))
+		mux.HandleFunc(generateTemplatePattern, keys.protect(directory.generateTemplate))
+		mux.HandleFunc(previewTemplatePattern, keys.protect(directory.previewTemplate))
+		mux.HandleFunc(readTemplatePattern, keys.protect(directory.readTemplate))
 	}
 	if apply != nil {
 		mux.Handle("POST /v1/tasks/evolution", keys.protect(keys.limitEvolution(evolutionTask(store, apply, history, runs))))
@@ -91,6 +97,7 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 		mux.Handle("POST /v1/runs/{id}/cancel", keys.protect(runStatus(runs, true)))
 	}
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if ready(ctx) != nil {
@@ -99,43 +106,10 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	if directory.Bindings != nil && directory.CountSources != nil {
-		mux.HandleFunc(boundCountPattern, keys.protect(directory.readBoundCount))
-		mux.HandleFunc(currentCountPattern, keys.protect(directory.readBoundCount))
-		mux.HandleFunc(trendPattern, keys.protect(directory.readBoundCount))
-		mux.HandleFunc(currentCountDetailsPattern, keys.protect(directory.readBoundCount))
-		mux.HandleFunc(generateTemplatePattern, keys.protect(directory.generateTemplate))
-		mux.HandleFunc(previewTemplatePattern, keys.protect(directory.previewTemplate))
-		mux.HandleFunc(readTemplatePattern, keys.protect(directory.readTemplate))
-
-	}
 	mux.HandleFunc(memberSumPattern, keys.protect(sumMembers))
 	mux.HandleFunc(propertyPattern, keys.protect(readProperty))
 	mux.Handle("POST /v1/queries", keys.protect(observations))
-	mux.Handle("POST /v1/timeline", keys.protect(func(w http.ResponseWriter, r *http.Request) {
-		var q query
-		if !decode(w, r, &q) || len(q.Definition) > 16384 || (q.Publication == "") == (q.Definition == "") {
-			fail(w, r, "invalid request", http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), budget.Query)
-		defer cancel()
-		d, status := q.resolve(ctx, store, r.PathValue("scope"))
-		if status != http.StatusOK {
-			fail(w, r, http.StatusText(status), status)
-			return
-		}
-		h, err := timeline.BuildFor(d, q.Values, q.Events, q.Coverage, q.At)
-		if err != nil {
-			fail(w, r, "invalid observations", http.StatusUnprocessableEntity)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		if err := json.NewEncoder(w).Encode(h); err != nil {
-			return
-		}
-	}))
+	mux.Handle("POST /v1/timeline", keys.protect(readTimeline(store)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", rand.Text())
 		mux.ServeHTTP(w, r)
@@ -168,9 +142,20 @@ func (q query) resolve(ctx context.Context, store reader, scope string) (semanti
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	return dec.Decode(dst) == nil && dec.Decode(new(any)) == io.EOF
+	return decodeWithNulls(w, r, dst, nil)
+}
+
+func decodeNonNull(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeWithNulls(w, r, dst, jsoncheck.NonNull)
+}
+
+func decodeWithNulls(w http.ResponseWriter, r *http.Request, dst any, allowed jsoncheck.NullPolicy) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	return err == nil && jsoncheck.Decode(data, dst, allowed)
+}
+
+func observationNull(path []string) bool {
+	return source.RequiredFieldKind(path) == ""
 }
 
 func observations(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +165,7 @@ func observations(w http.ResponseWriter, r *http.Request) {
 		At      time.Time `json:"as_of"`
 		Facts   []observation.Fact
 	}
-	if !decode(w, r, &q) || q.Mode != "observations" || q.Facts == nil {
+	if !decodeWithNulls(w, r, &q, observationNull) || q.Mode != "observations" || q.Facts == nil {
 		fail(w, r, "invalid request", http.StatusBadRequest)
 		return
 	}
@@ -192,5 +177,56 @@ func observations(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(map[string]any{"subject": q.Subject, "as_of": q.At, "facts": facts, "origin": "caller"}); err != nil {
 		return
+	}
+}
+
+func readTimeline(store reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var q query
+		switch {
+		case !decodeWithNulls(w, r, &q, observationNull):
+			timelineFailure(w, r, 400, "timeline_request_invalid", "请求无法解析，请检查 JSON 字段、时间格式及 1 MiB 大小限制。")
+			return
+		case (q.Publication == "") == (q.Definition == ""):
+			timelineFailure(w, r, 400, "timeline_definition_selection_invalid", "definition 和 publication 必须且只能提供一个。")
+			return
+		case len(q.Definition) > 16384:
+			timelineFailure(w, r, 400, "timeline_definition_too_large", "definition 超过 16 KiB，请缩小定义或引用已发布版本。")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), budget.Query)
+		defer cancel()
+		d, status := q.resolve(ctx, store, r.PathValue("scope"))
+		if status != http.StatusOK {
+			timelineDefinitionFailure(w, r, status)
+			return
+		}
+		if !d.HasAxis() {
+			timelineInputFailure(w, r, &timeline.InputError{Kind: timeline.MissingAxis})
+			return
+		}
+		cutoff := q.At
+		if q.AsOfUS != nil {
+			var us *int64
+			if json.Unmarshal(q.AsOfUS, &us) != nil || !memberTime(us) {
+				timelineFailure(w, r, 400, string(timeline.MissingCutoff), "as_of_us 须为安全整数范围内的 Unix 微秒，不能为 null。")
+				return
+			}
+			cutoff = time.UnixMicro(*us)
+		}
+		h, err := timeline.BuildAsOf(d, q.Values, q.Events, q.Coverage, q.At, cutoff)
+		if err != nil {
+			timelineInputFailure(w, r, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		if q.AsOfUS != nil {
+			us := cutoff.UnixMicro()
+			h.AsOfUS = &us
+		}
+		if err := json.NewEncoder(w).Encode(h); err != nil {
+			return
+		}
 	}
 }

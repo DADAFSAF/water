@@ -32,11 +32,11 @@ func (s Store) ReleaseHistory(ctx context.Context, scope, definition, before str
 func (s Store) ReadRelease(ctx context.Context, scope, definition, pub string) (catalog.ReleaseSnapshot, error) {
 	var r catalog.ReleaseSnapshot
 	var at time.Time
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT `+releaseColumns+`,v.body
+	var raw, frozen []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT `+releaseColumns+`,v.body,v.validation->'binding_digests'
  FROM publications p JOIN definition_versions v ON v.id=p.version_id
  WHERE p.scope_ref=$1 AND p.definition_id=$2 AND p.id=$3`, scope, definition, pub).
-		Scan(&r.Publication, &r.Version, &r.Revision, &r.Active, &r.Action, &at, &raw)
+		Scan(&r.Publication, &r.Version, &r.Revision, &r.Active, &r.Action, &at, &raw, &frozen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, catalog.ErrBindingNotFound
 	}
@@ -46,7 +46,7 @@ func (s Store) ReadRelease(ctx context.Context, scope, definition, pub string) (
 	r.Declaration = raw
 	r.From = at.UnixMicro()
 	r.Scope = scope
-	err = loadReleaseBindings(ctx, s.DB, &r)
+	err = loadReleaseBindings(ctx, s.DB, &r, frozen)
 	if err == nil {
 		err = r.Validate()
 	}
@@ -57,16 +57,17 @@ func (s Store) ReadRelease(ctx context.Context, scope, definition, pub string) (
 // Use the transaction connection even when the metadata pool has only one slot.
 func (s Store) rollbackVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, projectOnly bool) (string, error) {
 	var target catalog.ReleaseSnapshot
+	var frozen []byte
 	target.Scope = c.Scope
-	err := tx.QueryRowContext(ctx, `SELECT p.version_id,v.body
+	err := tx.QueryRowContext(ctx, `SELECT p.version_id,v.body,v.validation->'binding_digests'
  FROM publications p JOIN definition_versions v ON v.id=p.version_id
  WHERE p.definition_id=$1 AND p.scope_ref=$2 AND p.version_id=$3
  AND p.effective_to IS NOT NULL LIMIT 1`, c.Definition, c.Scope, c.RollbackTo).
-		Scan(&target.Version, &target.Declaration)
+		Scan(&target.Version, &target.Declaration, &frozen)
 	if err != nil {
 		return "", err
 	}
-	if err := loadReleaseBindings(ctx, tx, &target); err != nil {
+	if err := loadReleaseBindings(ctx, tx, &target, frozen); err != nil {
 		return "", err
 	}
 	// The lifecycle-only Store API also permits definitions without any sources.
@@ -85,30 +86,51 @@ type releaseReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func loadReleaseBindings(ctx context.Context, db releaseReader, r *catalog.ReleaseSnapshot) error {
+func loadReleaseBindings(ctx context.Context, db releaseReader, r *catalog.ReleaseSnapshot, frozen []byte) error {
 	var body struct {
-		Elapsed *catalog.ElapsedSpec `json:"elapsed"`
+		Elapsed json.RawMessage `json:"elapsed"`
 	}
 	if err := json.Unmarshal(r.Declaration, &body); err != nil {
 		return err
 	}
-	r.Elapsed = body.Elapsed
+	if len(body.Elapsed) > 0 {
+		spec, err := parseElapsed(body.Elapsed)
+		if err != nil {
+			return err
+		}
+		r.Elapsed = &spec
+	}
+	// Releases predating the frozen directory retain per-row checks.
+	var want map[string]string
+	if frozen != nil && (json.Unmarshal(frozen, &want) != nil || want == nil) {
+		return catalog.ErrInvalidBinding
+	}
+	return loadVersionBindings(ctx, db, r, want)
+}
+
+func loadVersionBindings(ctx context.Context, db releaseReader, r *catalog.ReleaseSnapshot, want map[string]string) error {
 	r.HTTP = []catalog.HTTPBinding{}
 	rows, err := db.QueryContext(ctx, `SELECT dataset_code,adapter,source_ref,resource_ref,mapping,digest,
- capabilities->'read_only'='true'::jsonb FROM bindings WHERE version_id=$1 AND scope_ref=$2 ORDER BY dataset_code LIMIT 65`, r.Version, r.Scope)
+ COALESCE(capabilities->'read_only'='true'::jsonb,false) FROM bindings WHERE version_id=$1 AND scope_ref=$2 ORDER BY dataset_code LIMIT 65`, r.Version, r.Scope)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		if err = appendBinding(rows, &r.BoundDraft); err != nil {
+		if err = appendBinding(rows, &r.BoundDraft, want); err != nil {
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if want != nil && len(want) != len(r.HTTP)+len(r.Datasets) {
+		return catalog.ErrInvalidBinding
+	}
+	return nil
 }
 
-func appendBinding(row directoryRows, d *catalog.BoundDraft) error {
+func appendBinding(row directoryRows, d *catalog.BoundDraft, want map[string]string) error {
 	var b catalog.DatasetBinding
 	var mapping []byte
 	var digest string
@@ -116,13 +138,13 @@ func appendBinding(row directoryRows, d *catalog.BoundDraft) error {
 	if err := row.Scan(&b.Dataset, &b.Adapter, &b.Source, &b.Resource, &mapping, &digest, &readOnly); err != nil {
 		return err
 	}
-	if !readOnly {
+	if !readOnly || want != nil && want[b.Dataset] != digest {
 		return catalog.ErrInvalidBinding
 	}
 	if b.Adapter == "http" {
 		return appendHTTP(d, b, mapping, digest)
 	}
-	if json.Unmarshal(mapping, &b.DatasetMapping) != nil || datasetDigest(b) != digest {
+	if !restoreDataset(&b, mapping, digest) {
 		return catalog.ErrInvalidBinding
 	}
 	d.Datasets = append(d.Datasets, b)

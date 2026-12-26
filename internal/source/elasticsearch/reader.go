@@ -12,6 +12,7 @@ import (
 	"net/url"
 
 	"github.com/DADAFSAF/water/internal/budget"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
@@ -19,6 +20,7 @@ const maxResponseBytes = 2 << 20
 
 // Reader reads one page from one operator-configured index.
 type Reader struct {
+	pit                        *pitSessions
 	registration               registeredResource
 	dedicated                  bool
 	projectField, projectValue string
@@ -70,6 +72,11 @@ func (r Reader) Read(ctx context.Context, q source.Query) (source.Page, error) {
 	if !q.Valid() {
 		return source.Page{}, errors.New("invalid Elasticsearch observation query")
 	}
+	if r.pit != nil {
+		return r.readPIT(ctx, q)
+	}
+	// Legacy live paging follows the current publication when the physical mapping is unchanged.
+	q.BindingScope = ""
 	after, err := r.cursor(q)
 	if err != nil {
 		return source.Page{}, err
@@ -86,10 +93,18 @@ func (r Reader) Read(ctx context.Context, q source.Query) (source.Page, error) {
 }
 
 func (r Reader) send(ctx context.Context, body []byte) (searchResponse, error) {
-	var result searchResponse
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
+	resp, err := r.exchange(ctx, http.MethodPost, r.endpoint, body)
 	if err != nil {
-		return result, err
+		return searchResponse{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return decodeSearch(resp.Body)
+}
+
+func (r Reader) exchange(ctx context.Context, method, endpoint string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if r.credential != "" {
@@ -99,15 +114,18 @@ func (r Reader) send(ctx context.Context, body []byte) (searchResponse, error) {
 	if err != nil {
 		var transport *url.Error
 		if errors.As(err, &transport) {
-			return result, transport.Err
+			return nil, transport.Err
 		}
-		return result, err
+		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("search returned HTTP %d", resp.StatusCode)
+		_ = resp.Body.Close()
+		if r.pit != nil && resp.StatusCode == 404 && endpoint == r.pit.searchURL() {
+			return nil, source.ErrInvalidCursor
+		}
+		return nil, fmt.Errorf("search returned HTTP %d", resp.StatusCode)
 	}
-	return decodeSearch(resp.Body)
+	return resp, nil
 }
 
 func decodeSearch(body io.Reader) (searchResponse, error) {
@@ -116,7 +134,7 @@ func decodeSearch(body io.Reader) (searchResponse, error) {
 	if err != nil {
 		return result, err
 	}
-	if len(data) > maxResponseBytes || json.Unmarshal(data, &result) != nil || result.TimedOut == nil || result.Shards.Failed == nil || result.Hits.Rows == nil {
+	if len(data) > maxResponseBytes || !jsoncheck.Check(data, searchNull) || json.Unmarshal(data, &result) != nil || result.TimedOut == nil || result.Shards.Failed == nil || result.Hits.Rows == nil {
 		return result, errors.New("invalid Elasticsearch response")
 	}
 	return result, nil
@@ -124,4 +142,9 @@ func decodeSearch(body io.Reader) (searchResponse, error) {
 
 func readClient() *http.Client {
 	return &http.Client{Timeout: budget.Query, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// A missing early termination flag is optional, an unknown flag cannot attest to a full search.
+func searchNull(path []string) bool {
+	return len(path) != 1 || path[0] != "TERMINATED_EARLY" && path[0] != "PIT_ID"
 }

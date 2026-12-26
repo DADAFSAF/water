@@ -73,18 +73,29 @@ func TestTrendCoverageAndRules(t *testing.T) {
 			t.Fatal(gap)
 		}
 		exec(`INSERT INTO slice_summary VALUES ('P',57600000000,144000000000,1,'{"outcome":"failed"}','http-only',1);`)
-		old := group("channel", nil, 200)
-		if old["group_reason"] != "rule_changed" || old["groups"] != nil {
-			t.Fatal(old)
-		}
-		scoped := group("kind", map[string]string{"channel": "2"}, 200)
-		if scoped["previous"].(map[string]any)["count"] != nil {
-			t.Fatal(scoped)
-		}
-		if old["reason"] != "rule_changed" || old["change_percent"] != nil || old["previous"].(map[string]any)["count"] != float64(1) {
-			t.Fatal(old)
-		}
+		checkSummaryRecovery(t, exec, run, group)
 	})
+}
+
+func checkSummaryRecovery(t *testing.T, exec func(string), run func() map[string]any, group func(string, any, int) map[string]any) {
+	t.Helper()
+	old := group("channel", nil, 200)
+	if old["group_reason"] != "rule_changed" || old["groups"] != nil {
+		t.Fatal(old)
+	}
+	scoped := group("kind", map[string]string{"channel": "2"}, 200)
+	if scoped["previous"].(map[string]any)["count"] != nil {
+		t.Fatal(scoped)
+	}
+	if old["reason"] != "rule_changed" || old["change_percent"] != nil || old["previous"].(map[string]any)["count"] != float64(1) {
+		t.Fatal(old)
+	}
+	exec(`UPDATE slice_summary SET rule_version='   '`)
+	group("channel", nil, 502)
+	exec(`UPDATE slice_summary SET rule_version='http-only'`)
+	if recovered := run(); recovered["reason"] != "rule_changed" || recovered["delta"] != nil {
+		t.Fatal(recovered)
+	}
 }
 
 func checkAlignedTrend(t *testing.T, aligned map[string]any) {

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DADAFSAF/water/internal/catalog"
+
 	"github.com/DADAFSAF/water/internal/core/analysis"
 	"github.com/DADAFSAF/water/internal/core/metric"
 	"github.com/DADAFSAF/water/internal/core/model"
@@ -31,7 +33,7 @@ type memberResponse struct {
 
 func sumMembers(w http.ResponseWriter, r *http.Request) {
 	var q memberRequest
-	if !decode(w, r, &q) || !q.valid() {
+	if !decodeWithNulls(w, r, &q, observationNull) || !q.valid() {
 		fail(w, r, "invalid member snapshot", 400)
 		return
 	}
@@ -48,37 +50,55 @@ func memberTime(v *int64) bool {
 }
 
 func memberText(s string) bool {
-	return len(s) > 0 && len(s) <= 256 && strings.TrimSpace(s) == s
+	return len(s) <= 256 && model.ValidIdentityText(s)
 }
 
 func (q memberRequest) valid() bool {
-	return memberText(q.Snapshot) && memberText(q.Group) && memberText(q.Measure) && memberText(q.Unit) &&
+	return memberText(q.Snapshot) && catalog.ValidMemberKeys(q.MemberKeys) && catalog.ValidMemberKeys(q.GroupKeys) && memberIdentity(q.Group, q.GroupKey, q.GroupKeys) && memberText(q.Measure) && memberText(q.Unit) &&
 		memberTime(q.At) && memberTime(q.ValueAt) && memberTime(q.Cutoff) && q.Complete != nil &&
 		q.Links != nil && q.Samples != nil
 }
 
-func memberRef(kind, id string) model.ObjectRef {
-	return model.ObjectRef{Namespace: "caller", TypeCode: kind, Key: []model.KeyPart{{Name: "id", Value: id}}}
+func memberIdentity(id string, key []model.KeyPart, names []string) bool {
+	if names == nil {
+		return memberText(id) && key == nil
+	}
+	if id != "" || len(key) != len(names) {
+		return false
+	}
+	for i, k := range key {
+		if names[i] != k.Name || !memberText(k.Value) {
+			return false
+		}
+	}
+	return true
 }
 
-func membershipLink(l source.MemberLink) (observation.Link, error) {
-	if !memberText(l.Member) || !memberText(l.ID) || !memberText(l.Evidence) || l.Revision < 1 || l.Revision > 2147483647 ||
+func memberRef(kind, id string, key []model.KeyPart) model.ObjectRef {
+	if key == nil {
+		key = []model.KeyPart{{Name: "id", Value: id}}
+	}
+	return model.ObjectRef{Namespace: "caller", TypeCode: kind, Key: key}
+}
+
+func (q memberRequest) membershipLink(l source.MemberLink) (observation.Link, error) {
+	if !memberIdentity(l.Member, l.MemberKey, q.MemberKeys) || !memberText(l.ID) || !memberText(l.Evidence) || l.Revision < 1 || l.Revision > 2147483647 ||
 		!memberTime(l.From) || !memberTime(l.Available) {
 		return observation.Link{}, errors.New("invalid relation record")
 	}
-	row := observation.Link{Fact: observation.Fact{Source: "caller", Name: "member_of", Subject: memberRef("member", l.Member),
+	row := observation.Link{Fact: observation.Fact{Source: "caller", Name: "member_of", Subject: memberRef("member", l.Member, l.MemberKey),
 		ID: l.ID, Revision: l.Revision, Occurred: time.UnixMicro(*l.From), Available: time.UnixMicro(*l.Available),
 		Evidence: l.Evidence, Retracted: l.Retracted}}
 	if l.Retracted {
-		if l.Group != "" || l.Until != nil {
+		if l.Group != "" || l.GroupKey != nil || l.Until != nil {
 			return observation.Link{}, errors.New("withdrawal carries a target or expiry")
 		}
 		return row, nil
 	}
-	if !memberText(l.Group) {
+	if !memberIdentity(l.Group, l.GroupKey, q.GroupKeys) {
 		return observation.Link{}, errors.New("missing group")
 	}
-	target := memberRef("group", l.Group)
+	target := memberRef("group", l.Group, l.GroupKey)
 	row.Target = &target
 	if l.Until != nil {
 		if !memberTime(l.Until) || *l.Until <= *l.From {
@@ -91,19 +111,22 @@ func membershipLink(l source.MemberLink) (observation.Link, error) {
 
 func (q memberRequest) calculate() (memberResponse, error) {
 	selection := analysis.Membership{
-		Group: memberRef("group", q.Group), At: time.UnixMicro(*q.At), Cutoff: time.UnixMicro(*q.Cutoff), Complete: *q.Complete,
+		Group: memberRef("group", q.Group, q.GroupKey), At: time.UnixMicro(*q.At), Cutoff: time.UnixMicro(*q.Cutoff), Complete: *q.Complete,
 		Relation: semantic.Relation{
 			Forward: semantic.Direction{Namespace: "caller", TypeCode: "member", Name: "member_of"},
 			Inverse: semantic.Direction{Namespace: "caller", TypeCode: "group", Name: "members"},
 		},
 	}
-	links := make([]observation.Link, len(q.Links))
-	for i, l := range q.Links {
-		row, err := membershipLink(l)
+	links := make([]observation.Link, 0, len(q.Links))
+	for _, l := range q.Links {
+		if memberTime(l.Available) && *l.Available > *q.Cutoff {
+			continue
+		}
+		row, err := q.membershipLink(l)
 		if err != nil {
 			return memberResponse{}, err
 		}
-		links[i] = row
+		links = append(links, row)
 	}
 	values, err := q.values()
 	if err != nil {
@@ -120,13 +143,13 @@ func (q memberRequest) calculate() (memberResponse, error) {
 func (q memberRequest) values() ([]model.Thing, error) {
 	var values []model.Thing
 	for _, s := range q.Samples {
-		if !memberTime(s.Available) || !memberText(s.Member) || !memberText(s.Evidence) || !memberText(s.Unit) || len(s.Value) == 0 || len(s.Value) > 64 {
-			return nil, errors.New("invalid sample")
-		}
-		if *s.Available > *q.Cutoff {
+		if memberTime(s.Available) && *s.Available > *q.Cutoff {
 			continue
 		}
-		values = append(values, model.Thing{Ref: memberRef("member", s.Member), Properties: map[string]model.Value{
+		if !memberTime(s.Available) || !memberIdentity(s.Member, s.MemberKey, q.MemberKeys) || !memberText(s.Evidence) || !memberText(s.Unit) || len(s.Value) == 0 || len(s.Value) > 64 {
+			return nil, errors.New("invalid sample")
+		}
+		values = append(values, model.Thing{Ref: memberRef("member", s.Member, s.MemberKey), Properties: map[string]model.Value{
 			"value": {TypeCode: "quantity", Text: s.Value, Unit: s.Unit},
 		}})
 	}
@@ -139,10 +162,15 @@ func (q memberRequest) response(total analysis.MemberTotal) memberResponse {
 		Links: []source.MemberLink{}, Samples: []source.MemberSample{}}
 	selected := make(map[string]bool)
 	for _, l := range total.Links {
-		id := l.Subject.Key[0].Value
+		id, _ := l.Subject.Index()
 		selected[id] = true
 		from, available := l.Occurred.UnixMicro(), l.Available.UnixMicro()
-		row := source.MemberLink{Member: id, Group: q.Group, ID: l.ID, Revision: l.Revision, From: &from, Available: &available, Evidence: l.Evidence}
+		row := source.MemberLink{Group: q.Group, GroupKey: q.GroupKey, ID: l.ID, Revision: l.Revision, From: &from, Available: &available, Evidence: l.Evidence}
+		if q.MemberKeys == nil {
+			row.Member = l.Subject.Key[0].Value
+		} else {
+			row.MemberKey = l.Subject.Key
+		}
 		if !l.Until.IsZero() {
 			until := l.Until.UnixMicro()
 			row.Until = &until
@@ -152,7 +180,11 @@ func (q memberRequest) response(total analysis.MemberTotal) memberResponse {
 	// Finite decimal inputs can be added exactly at their maximum scale.
 	scale := 0
 	for _, s := range q.Samples {
-		if selected[s.Member] && *s.Available <= *q.Cutoff {
+		if *s.Available > *q.Cutoff {
+			continue
+		}
+		id, _ := memberRef("member", s.Member, s.MemberKey).Index()
+		if selected[id] {
 			out.Samples = append(out.Samples, s)
 			_, fraction, _ := strings.Cut(s.Value, ".")
 			scale = max(scale, len(fraction))

@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/DADAFSAF/water/internal/core/model"
@@ -157,5 +158,22 @@ func TestOntologyRelationSnapshot(t *testing.T) {
 	spec.Relations[0].Inverse.TypeCode = "missing"
 	if _, err := CompileOntology(spec); err == nil {
 		t.Fatal("unknown endpoint accepted")
+	}
+}
+
+func TestBlankMetricCode(t *testing.T) {
+	spec := testOntology()
+	o, err := CompileOntology(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.BindMetric(MetricRef{Code: "   ", Schema: spec.Ref, FactType: "request", FactKeys: []string{"id"}}); err == nil {
+		t.Fatal("accepted blank metric code")
+	}
+	m := MetricRef{Code: "   ", Schema: spec.Ref, FactType: "request", FactKeys: []string{"id"}}
+	_, err = o.BindRelatedMetric(m, "attempt", [][]string{{"attempts"}, {"attempts", "request", "attempts"}})
+	var prompt *PathRequired
+	if err == nil || errors.As(err, &prompt) {
+		t.Fatal("invalid metric reached path selection", err)
 	}
 }

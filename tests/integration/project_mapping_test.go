@@ -28,8 +28,8 @@ func TestSharedIndexMappingIsolation(t *testing.T) {
 		}))
 		defer server.Close()
 		d := transport.Directory{ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
-		entries := fmt.Sprintf(`{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%[1]q,"index":"attempts"},
-   {"scope":"P","source_ref":"es","resource_ref":"shared","version":"v1","url":%[1]q,"index":"shared","project_field":"project"}`, server.URL)
+		entries := fmt.Sprintf(`{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%[1]q,"live_paging":true,"index":"attempts"},
+   {"scope":"P","source_ref":"es","resource_ref":"shared","version":"v1","url":%[1]q,"live_paging":true,"index":"shared","project_field":"project"}`, server.URL)
 		search, err := elasticsearch.NewRegistry("[" + entries + "]")
 		requireDirectorySQL(t, err)
 		d.SearchSources = search
@@ -46,7 +46,7 @@ func TestSharedIndexMappingIsolation(t *testing.T) {
 		requireDirectorySQL(t, err)
 
 		// A changed deployment disagrees on the project field for just one index.
-		extra := fmt.Sprintf(`,{"scope":"Q","source_ref":"es","resource_ref":"shared","version":"v1","url":%q,"index":"shared","project_field":"service.name"}`, server.URL)
+		extra := fmt.Sprintf(`,{"scope":"Q","source_ref":"es","resource_ref":"shared","version":"v1","url":%q,"live_paging":true,"index":"shared","project_field":"service.name"}`, server.URL)
 		d.SearchSources, err = elasticsearch.NewRegistry("[" + entries + extra + "]")
 		requireDirectorySQL(t, err)
 		store.ValidateSources = d.ValidateSources

@@ -41,10 +41,21 @@ func TestRejectAmbiguousDocument(t *testing.T) {
 		"{'/a/{id}': {get: {}}, '/a/{name}': {get: {}}}",
 		"{/a: {$ref: 'other.yaml'}}",
 		"{/a: {bad: {}}}",
+		"{/a: {get: {$ref: ''}}}",
+		"{/a: {get: {$ref: null}}}",
+		"{/a: {get: {<<: {$ref: other.yaml}}}}",
 		"{/a: {get: {}}}\n---\n{}",
 	} {
 		if _, err := parseEndpoints(strings.NewReader("openapi: 3.1.0\npaths: " + paths)); err == nil {
 			t.Fatal(paths)
+		}
+	}
+}
+
+func TestRejectMalformedOpenAPIVersion(t *testing.T) {
+	for _, version := range []string{"3.", "3.bad", "3.0", "3.0.0.extra", "3.1.0junk"} {
+		if _, err := parseEndpoints(strings.NewReader("openapi: " + version + "\npaths: {/a: {get: {}}}")); err == nil {
+			t.Errorf("accepted %q", version)
 		}
 	}
 }

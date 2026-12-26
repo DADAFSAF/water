@@ -11,6 +11,9 @@ import (
 
 	"github.com/DADAFSAF/water/internal/catalog"
 	"github.com/DADAFSAF/water/internal/source"
+	"github.com/DADAFSAF/water/internal/source/elasticsearch"
+	"github.com/DADAFSAF/water/internal/source/httpobs"
+	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
 )
 
 // BindingStore manages project-bound drafts and their published HTTP sources.
@@ -68,7 +71,7 @@ func (d Directory) saveProjectDraft(w http.ResponseWriter, r *http.Request) {
 		Datasets []catalog.DatasetBinding `json:"datasets"`
 	}
 	code := r.PathValue("code")
-	if !draftCode.MatchString(code) || !decode(w, r, &input) || input.Revision == nil ||
+	if !draftCode.MatchString(code) || !decodeWithNulls(w, r, &input, catalog.BindingNull) || input.Revision == nil ||
 		*input.Revision < 0 || *input.Revision == math.MaxInt64 || len(input.YAML) == 0 || len(input.YAML) > 16384 {
 		fail(w, r, "invalid project draft", 400)
 		return
@@ -110,7 +113,7 @@ func (d Directory) publishProjectDraft(w http.ResponseWriter, r *http.Request) {
 		RequestID string `json:"request_id"`
 	}
 	definition := r.PathValue("definition")
-	if !publicationID.MatchString(definition) || !decode(w, r, &input) || input.Revision < 1 ||
+	if !publicationID.MatchString(definition) || !decodeNonNull(w, r, &input) || input.Revision < 1 ||
 		(input.Expected != "" && !publicationID.MatchString(input.Expected)) ||
 		strings.TrimSpace(input.RequestID) == "" || len(input.RequestID) > 128 {
 		fail(w, r, "invalid publication request", 400)
@@ -131,7 +134,7 @@ func (d Directory) publishProjectDraft(w http.ResponseWriter, r *http.Request) {
 
 func (d Directory) readPublishedBinding(w http.ResponseWriter, r *http.Request) {
 	id, dataset := r.PathValue("publication"), r.PathValue("dataset")
-	if !publicationID.MatchString(id) || dataset == "" || len(dataset) > 128 {
+	if !publicationID.MatchString(id) || !catalog.ValidDataset(dataset) {
 		fail(w, r, "invalid publication or dataset", 400)
 		return
 	}
@@ -149,7 +152,7 @@ func (d Directory) readPublishedBinding(w http.ResponseWriter, r *http.Request) 
 
 func (d Directory) readDatasetBinding(w http.ResponseWriter, r *http.Request) {
 	id, dataset := r.PathValue("publication"), r.PathValue("dataset")
-	if !publicationID.MatchString(id) || !draftCode.MatchString(dataset) {
+	if !publicationID.MatchString(id) || !catalog.ValidDataset(dataset) {
 		fail(w, r, "invalid publication or dataset", 400)
 		return
 	}
@@ -190,6 +193,9 @@ func bindingFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 		return false
 	case fieldFailure(w, r, err):
 		return true
+	case errors.Is(err, httpobs.ErrUnconfigured), errors.Is(err, elasticsearch.ErrUnconfigured), errors.Is(err, pgsource.ErrAggregateUnconfigured):
+		const msg = "source is not registered for this binding"
+		respondFailure(w, r, 503, "source_unconfigured", msg, msg)
 	case errors.Is(err, catalog.ErrConflict):
 		fail(w, r, "draft or publication changed", 409)
 	case errors.Is(err, catalog.ErrBindingNotFound), errors.Is(err, catalog.ErrProjectDraftNotFound):

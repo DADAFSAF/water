@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/core/semantic"
 )
 
 type moduleView struct {
@@ -17,6 +18,9 @@ type moduleView struct {
 }
 
 type endpointView struct {
+	TypePublication string              `json:"type_publication_id,omitempty"`
+	Attributes      semantic.Attributes `json:"attributes,omitempty"`
+
 	ID     string `json:"id"`
 	Module string `json:"module_id"`
 	endpointFields
@@ -27,8 +31,9 @@ func moduleResponse(m catalog.Module) moduleView {
 }
 
 func endpointResponse(e catalog.Endpoint) endpointView {
-	return endpointView{strconv.FormatInt(e.ID, 10), strconv.FormatInt(e.ModuleID, 10),
-		endpointFields{fields(e.Name, e.Period), e.Description, e.Method, e.Path}}
+	return endpointView{ID: strconv.FormatInt(e.ID, 10), Module: strconv.FormatInt(e.ModuleID, 10),
+		TypePublication: e.TypePublication, Attributes: e.Attributes,
+		endpointFields: endpointFields{fields(e.Name, e.Period), e.Description, e.Method, e.Path}}
 }
 
 func (d Directory) list(endpoint bool) http.HandlerFunc {

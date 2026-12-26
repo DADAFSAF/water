@@ -153,3 +153,29 @@ func TestPageContract(t *testing.T) {
 		})
 	}
 }
+
+func TestObservationSnapshotClocks(t *testing.T) {
+	for _, tc := range []struct {
+		meta  string
+		valid bool
+	}{
+		{"", true},
+		{`,"snapshot_ref":"S"`, true},
+		{`,"snapshot_ref":"S","snapshot_as_of_us":3,"observed_max_available_us":2`, true},
+		{`,"snapshot_ref":"S","snapshot_as_of_us":4,"observed_max_available_us":2`, false},
+		{`,"snapshot_ref":"S","snapshot_as_of_us":3,"observed_max_available_us":1`, false},
+		{`,"snapshot_ref":"S","snapshot_as_of_us":3,"observed_max_available_us":4`, false},
+		{`,"snapshot_ref":"S","snapshot_as_of_us":3`, false},
+		{`,"observed_max_available_us":2`, false},
+		{`,"snapshot_as_of_us":3,"observed_max_available_us":2`, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"object_id":"A","existence":"present","coverage":{"complete":true},"items":[{"object_id":"A","record_id":"x","revision":1,"occurred_at_us":0,"available_at_us":2}]%s}`, tc.meta)
+		}))
+		_, err := readerFor(t, server.URL+"/page", false).Read(t.Context(), Query{ObjectID: "A", EndUS: 1, AsOfUS: 3, Limit: 1})
+		server.Close()
+		if (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.meta, err)
+		}
+	}
+}

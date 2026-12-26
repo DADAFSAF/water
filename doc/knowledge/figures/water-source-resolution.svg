@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 864" width="1080" height="864" role="img" aria-labelledby="title desc">
+  <title id="title">Water 来源解析设计</title>
+  <desc id="desc">服务启动时显式登记适配器类型并按配置接入实例。草稿校验与已发布查询共用绑定转换和能力解析。校验不取数，正式查询只读选定来源。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#163755"/></marker>
+    <style>
+      text { font-family: "Microsoft YaHei","Noto Sans CJK SC",sans-serif; text-anchor: middle; font-size: 21px; fill: #102f4a }
+      .heading { font-size: 25px; font-weight: 700 }
+      .light { fill: white }
+      .box { stroke: #133858; stroke-width: 3; fill: #ecf4ff }
+      .line { stroke: #163755; stroke-width: 4; fill: none; marker-end: url(#arrow) }
+    </style>
+  </defs>
+  <rect width="1080" height="864" rx="16" fill="#fff"/>
+  <text x="540" y="49" class="heading">Water · 两条路径如何找到同一个来源</text>
+  <rect x="32" y="84" width="490" height="112" rx="12" class="box"/>
+  <rect x="558" y="84" width="490" height="112" rx="12" class="box"/>
+  <text x="277" y="128" class="heading">发布前校验</text>
+  <text x="277" y="166">读取草稿中的项目、数据集和来源配置</text>
+  <text x="803" y="128" class="heading">已发布查询</text>
+  <text x="803" y="166">固定发布版本，按原格式校验绑定摘要</text>
+  <path class="line" d="M277 196V243"/>
+  <path class="line" d="M803 196V243"/>
+  <rect x="32" y="247" width="1016" height="104" rx="12" fill="#143854"/>
+  <text x="540" y="286" class="light heading">转换为内部 SourceBinding</text>
+  <text x="540" y="325" class="light">数据集 · 适配器类型 · 来源引用 · 契约版本 · 专属配置</text>
+  <path class="line" d="M324 351V397"/>
+  <rect x="32" y="401" width="584" height="154" rx="12" fill="#07554f"/>
+  <text x="324" y="443" class="heading light">共用解析器</text>
+  <text x="324" y="486" class="light">按类型选适配器，按项目和引用定位实例</text>
+  <text x="324" y="525" class="light">校验专属配置、资源范围与操作所需能力</text>
+  <rect x="688" y="401" width="360" height="154" rx="12" class="box"/>
+  <text x="868" y="443" class="heading">启动时装配</text>
+  <text x="868" y="486">显式登记 HTTP、PG、ES</text>
+  <text x="868" y="525">实例和连接由配置提供</text>
+  <path class="line" d="M688 478H620"/>
+  <path class="line" d="M236 555V629"/>
+  <path class="line" d="M471 555V591H803V629"/>
+  <rect x="32" y="633" width="490" height="114" rx="12" class="box"/>
+  <rect x="558" y="633" width="490" height="114" rx="12" class="box"/>
+  <text x="277" y="676" class="heading">返回配置校验结果</text>
+  <text x="277" y="717">不读取业务记录，试算需单独发起</text>
+  <text x="803" y="676" class="heading">调用绑定的读取能力</text>
+  <text x="803" y="717">返回记录或汇总、覆盖范围和来源证据</text>
+  <rect x="32" y="782" width="1016" height="58" rx="9" fill="#742d25"/>
+  <text x="540" y="819" class="light">来源不可用时保留原绑定和错误原因，禁止自动改用其他实例。</text>
+</svg>

@@ -31,7 +31,7 @@ func TestCatalogPages(t *testing.T) {
 
 func TestCurrentElapsedUsesDefinition(t *testing.T) {
 	const request = `{"object_id":"A","start_us":0,"end_us":15,"as_of_us":0}`
-	const body = `{"publication_id":"pub","elapsed_us":null}`
+	const body = `{"publication_id":"pub","object_id":"A","start_us":0,"end_us":15,"as_of_us":0,"elapsed_us":null,"elapsed_unit":"us","elapsed_value":null,"start":{},"end":{}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
 		if err != nil || string(raw) != request || r.Method != "POST" || r.URL.Path != "/v1/projects/P/definitions/id/elapsed" {

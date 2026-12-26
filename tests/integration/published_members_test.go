@@ -91,13 +91,23 @@ func prepareMemberResponse(snapshot map[string]any, at int) bool {
 		snapshot["membership_at_us"] = 19
 	case 19:
 		delete(snapshot, "relations_complete")
+	default:
+		injectMemberNulls(snapshot, at)
+	}
+	return true
+}
+
+func injectMemberNulls(snapshot map[string]any, at int) {
+	switch at {
 	case 22:
 		snapshot["links"].([]any)[1].(map[string]any)["until_us"] = nil
 	case 23:
 		snapshot["links"].([]any)[0].(map[string]any)["retracted"] = nil
+	case 24:
+		snapshot["member_keys"] = nil
+	case 25:
+		snapshot["group_keys"] = nil
 	}
-	return true
-
 }
 
 func memberConfig(t *testing.T, base string) string {
@@ -154,6 +164,11 @@ func TestPublishedMemberRead(t *testing.T) {
 		if m.reads.Load() != 0 {
 			t.Fatal("invalid request reached member source")
 		}
+		offline := transport.Directory{Bindings: store}
+		missing := datasetHTTP{offline.Routes(store, nil, clients, nil, nil, nil)}
+		if got := missing.call(t, "query", "POST", path, body, 503); got["code"] != "source_unconfigured" {
+			t.Fatal(got)
+		}
 		old := h.call(t, "query", "POST", path, body, 200)
 		if old["origin"] != "published" || old["total"] != "8" || old["publication_id"] != pub || len(old["binding_digest"].(string)) != 64 || m.reads.Load() != 1 {
 			t.Fatal(old)
@@ -174,7 +189,9 @@ func TestPublishedMemberRead(t *testing.T) {
 				t.Fatal(at, got)
 			}
 		}
-		for _, at := range []int{22, 23} {
+		beforeNulls := m.reads.Load()
+		nullCases := []int{22, 23, 24, 25}
+		for _, at := range nullCases {
 			body["membership_at_us"] = at
 			h.call(t, "query", "POST", path, body, 502)
 		}
@@ -183,7 +200,7 @@ func TestPublishedMemberRead(t *testing.T) {
 		if partial["expected"] != nil || partial["total"] != nil || !reflect.DeepEqual(partial["gaps"], map[string]any{"missing_sample": float64(1)}) {
 			t.Fatal(partial)
 		}
-		if m.reads.Load() != 15 {
+		if m.reads.Load() != beforeNulls+int32(len(nullCases))+1 {
 			t.Fatal(m.reads.Load())
 		}
 	})

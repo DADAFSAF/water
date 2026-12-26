@@ -3,6 +3,7 @@ package source
 import (
 	"errors"
 	"slices"
+	"strings"
 )
 
 // WindowProgress is source-reported evidence for one exact event-time window.
@@ -19,7 +20,7 @@ func (p WindowProgress) Coverage(endUS int64) (Coverage, error) {
 	}
 	present := make(map[string]bool, len(p.Ready))
 	for _, name := range p.Ready {
-		if name == "" || present[name] {
+		if strings.TrimSpace(name) == "" || present[name] {
 			return Coverage{}, errors.New("invalid ready partition")
 		}
 		present[name] = true
@@ -27,7 +28,7 @@ func (p WindowProgress) Coverage(endUS int64) (Coverage, error) {
 	var missing []string
 	declared := make(map[string]bool, len(p.Required))
 	for _, name := range p.Required {
-		if name == "" || declared[name] {
+		if strings.TrimSpace(name) == "" || declared[name] {
 			return Coverage{}, errors.New("invalid required partition")
 		}
 		declared[name] = true

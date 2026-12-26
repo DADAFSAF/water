@@ -10,35 +10,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/task"
 )
 
-// runFields preserves the raw payload and rejects ambiguous top-level keys.
+// runFields keeps the original values for the dedicated task validators.
 func runFields(data []byte) map[string]json.RawMessage {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if first, err := dec.Token(); err != nil || first != json.Delim('{') {
+	var row map[string]json.RawMessage
+	if !jsoncheck.Unambiguous(data) || json.Unmarshal(data, &row) != nil || len(row) > 3 {
 		return nil
 	}
-	fields := make(map[string]json.RawMessage, 3)
-	for dec.More() {
-		key, err := dec.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || fields[name] != nil || len(fields) == 3 {
-			return nil
-		}
-		var raw json.RawMessage
-		if dec.Decode(&raw) != nil {
-			return nil
-		}
-		fields[name] = raw
-	}
-	if last, err := dec.Token(); err != nil || last != json.Delim('}') || dec.Decode(new(any)) != io.EOF {
-		return nil
-	}
-	return fields
+	return row
 }
 
-// Buffer a single bounded task response before emitting anything to a pipeline.
 func writeRunStatus(out io.Writer, res *http.Response, id string) error {
 	const limit = (2 << 20) + 4096 // waterd payload budget plus the response envelope
 	if res.StatusCode != http.StatusOK {

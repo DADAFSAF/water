@@ -1,4 +1,6 @@
 // Run through scripts/test-catalog.ps1 -ConsoleSmoke with the sibling frontend as cwd.
+import { mountConsole } from "./console-https.mjs";
+import { checkPeriodAnalysis } from "./console-analysis.mjs";
 import { checkSnapshots } from "./console-snapshot.mjs";
 import { checkTrackPages } from "./console-track.mjs";
 import { checkStatistics, checkStrictCoverage, checkSliceReturn } from "./console-statistics.mjs";
@@ -457,21 +459,27 @@ function rejectInvalidScope() {
 }
 
 const vite = await createServer({
-  server: { host: "127.0.0.1", port: 0, hmr: false },
+  server: { middlewareMode: true, hmr: false },
 });
+let mounted;
 try {
-  await vite.listen();
-  const url =
-    "http://127.0.0.1:" + vite.httpServer.address().port + "/console/#/water/";
-  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  mounted = await mountConsole(vite, env);
+  const url = mounted.origin + "/console/#/water/";
+  const browser = await chromium.launch({
+    channel: "msedge",
+    headless: true,
+    args: ["--ignore-certificate-errors-spki-list=" + mounted.pin],
+  });
   try {
     const page = await browser.newPage();
+    await mounted.authenticate(page);
     page.setDefaultTimeout(12000);
     await page.route("**/infra/api/project-registrations", (route) =>
       route.fulfill({
         json: { projects: [{ project_id: project, name: "样本" }] },
       }),
     );
+    await checkPeriodAnalysis(page,url,{project,expect,cli,http});
     await checkMembers(page, url, expect, cli, http);
     await checkSnapshots(page, url, expect, cli, http);
     await evolution(page, url);
@@ -485,9 +493,11 @@ try {
     checkCalls();
     rejectInvalidScope();
     await checkTemplate(page, url, project, expect, cli, http);
+    mounted.verify();
   } finally {
     await browser.close();
   }
 } finally {
+  mounted?.close();
   await vite.close();
 }

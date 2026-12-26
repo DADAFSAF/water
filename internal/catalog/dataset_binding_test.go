@@ -27,3 +27,31 @@ func TestDatasetDeclaration(t *testing.T) {
 		t.Fatal("accepted binding without a scope field")
 	}
 }
+
+func TestPostgresOutcomeMapping(t *testing.T) {
+	fields := map[string]string{"project_id": "project", "occurred_at_us": "event", "available_at_us": "arrival"}
+	b := DatasetBinding{Dataset: "requests", Adapter: "postgres", Source: "pg", Resource: "view", DatasetMapping: DatasetMapping{Version: "v1", Fields: fields}}
+	for _, tc := range []struct {
+		known, failed, raw string
+		valid              bool
+	}{
+		{"", "", "", true},
+		{"known", "failed", "code", true},
+		{"known", "known", "", false},
+		{"known", "", "", false},
+		{"", "failed", "", false},
+		{"", "", "code", false},
+		{"known", "failed", "known", false},
+	} {
+		for k, v := range map[string]string{"outcome_known": tc.known, "outcome_failed": tc.failed, "outcome_raw": tc.raw} {
+			if v == "" {
+				delete(fields, k)
+			} else {
+				fields[k] = v
+			}
+		}
+		if err := b.Validate(); (err == nil) != tc.valid {
+			t.Errorf("mapping %+v: %v", tc, err)
+		}
+	}
+}

@@ -20,7 +20,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,12 +112,15 @@ func (f listingSource) verifyConsoleParity(t *testing.T, store postgres.Store) {
 	requireDirectorySQL(t, err)
 	pub := publishListing(t, store, "listing", "", 1)
 	def, statsPub := publishParityCounts(t, store)
+	period := periodPlan(t)
+	analysisPub := publishFlow(t, store, &period)
 	_, upstream := memberServer(t)
 	binary := f.buildWaterd(t, store)
 	binary.infraURL = upstream.URL
 	binary.httpSources = paritySources(t, upstream.URL)
 	binary.workDir = t.TempDir()
 	binary.directoryToken = rand.Text() + rand.Text()
+	binary.queryToken = rand.Text() + rand.Text()
 	binary.mapping += "coverage_relation: track_coverage\n"
 	binary.analytics = fmt.Sprintf(`[{"scope":"demo","source_ref":"pg","resource_ref":"fixture","version":"v1","schema":%q,"relation":"counts","assignment_relation":"assignments","details":true,"progress_relation":"slice_progress"}]`, f.schema)
 	cli := buildConsoleCLI(t)
@@ -129,16 +131,10 @@ func (f listingSource) verifyConsoleParity(t *testing.T, store postgres.Store) {
 		requireDirectorySQL(t, err)
 		cmd := exec.CommandContext(t.Context(), "node", script)
 		cmd.Dir = os.Getenv("WATER_SMOKE_CONSOLE_ROOT")
-		for _, item := range os.Environ() {
-			name := strings.ToUpper(item)
-			if !strings.HasPrefix(name, "WATER_") && !strings.HasPrefix(name, "PGPASSWORD=") && !strings.HasPrefix(name, "NODE_EXTRA_CA_CERTS=") && !strings.HasPrefix(name, "NODE_TLS_REJECT_UNAUTHORIZED=") {
-				cmd.Env = append(cmd.Env, item)
-			}
-		}
-		cmd.Env = append(cmd.Env, gatewayTLSFiles(t)...)
+		cmd.Env = append(consoleTestEnv(os.Environ()), gatewayTLSFiles(t)...)
 		cmd.Env = append(cmd.Env, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo", "WATER_LOCAL_TOKEN="+s.token,
 			"WATER_LOCAL_EVOLUTION_TOKEN="+s.token, "WATER_LOCAL_DIRECTORY_TOKEN="+binary.directoryToken,
-			"WATER_SMOKE_CLI="+cli, "WATER_SMOKE_PUBLICATION="+pub, "WATER_SMOKE_DEFINITION="+def, "WATER_SMOKE_STATS_PUBLICATION="+statsPub)
+			"WATER_SMOKE_QUERY_TOKEN="+binary.queryToken, "WATER_SMOKE_CLI="+cli, "WATER_SMOKE_PUBLICATION="+pub, "WATER_SMOKE_DEFINITION="+def, "WATER_SMOKE_STATS_PUBLICATION="+statsPub, "WATER_SMOKE_PERIOD_PUBLICATION="+analysisPub)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("Console parity: %v: %s", err, out)
 		}
@@ -172,12 +168,15 @@ func paritySources(t *testing.T, members string) string {
 		_, _ = fmt.Fprintf(w, `{"object_id":"host-7","existence":"present","coverage":{"complete":false,"reason":"partial_source"},"items":[%s,%s,%s]}`, old, old, idOnly)
 	}))
 	t.Cleanup(logs.Close)
+	meter := httptest.NewServer(http.HandlerFunc(periodResponse))
+	t.Cleanup(meter.Close)
 	snapshots := httptest.NewServer(new(snapshotFixture))
 	t.Cleanup(snapshots.Close)
 	var services []map[string]any
 	requireDirectorySQL(t, json.Unmarshal([]byte(memberConfig(t, members)), &services))
 	services = append(services, map[string]any{"scope": "demo", "service": "events", "url": logs.URL + "/records", "contract": "events-v1"})
 	services = append(services,
+		map[string]any{"scope": "demo", "service": "meter", "url": meter.URL + "/read", "contract": "v1", "analysis": true},
 		map[string]any{"scope": "demo", "service": "devices", "url": snapshots.URL + "/checks", "contract": "snapshot-v1", "snapshots": "history"},
 		map[string]any{"scope": "demo", "service": "devices", "url": snapshots.URL + "/current", "contract": "snapshot-v1", "snapshots": "current"})
 	raw, err := json.Marshal(services)
@@ -198,15 +197,6 @@ func currentLogSample(w http.ResponseWriter, q url.Values) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = fmt.Fprintf(w, `{"object_id":"host-8","existence":"present","coverage":{"complete":true},"items":%s}`, items)
-}
-
-func buildConsoleCLI(t *testing.T) string {
-	t.Helper()
-	cli := filepath.Join(t.TempDir(), "water.exe")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", cli, "../../cmd/water").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v %s", err, out)
-	}
-	return cli
 }
 
 // Trust an ephemeral loopback certificate only in the smoke-test child.

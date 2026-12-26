@@ -10,10 +10,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
 type searchResponse struct {
+	PITID string `json:"pit_id"`
+	Aggs  struct {
+		Progress struct {
+			Value *float64 `json:"value"`
+		} `json:"progress"`
+	} `json:"aggregations"`
 	TerminatedEarly bool  `json:"terminated_early"`
 	TimedOut        *bool `json:"timed_out"`
 	Shards          struct {
@@ -30,6 +37,7 @@ type hit struct {
 }
 
 type sortKey struct {
+	Tie  int64 `json:",omitempty"`
 	Time int64
 	ID   string
 }
@@ -72,7 +80,7 @@ func (r Reader) cursor(q source.Query) ([]any, error) {
 			ID   string
 		}
 	}
-	if err != nil || json.Unmarshal(data, &c) != nil || c.Scope != r.scope(q) {
+	if err != nil || !jsoncheck.Decode(data, &c, jsoncheck.NonNull) || c.Scope != r.scope(q) {
 		return nil, source.ErrInvalidCursor
 	}
 	if strings.TrimSpace(c.Key.ID) == "" || len(c.Key.ID) > 512 ||
@@ -93,7 +101,10 @@ func (r Reader) page(resp searchResponse, q source.Query, after []any) (source.P
 	page := source.Page{ObjectID: q.ObjectID, Existence: "unknown", Items: []source.Record{}, Coverage: source.Coverage{Complete: &partial, Reason: "index_window_coverage_unverified"}}
 	var previous sortKey
 	if len(after) != 0 {
-		previous = sortKey{after[0].(int64), after[1].(string)}
+		previous = sortKey{Time: after[0].(int64), ID: after[1].(string)}
+		if len(after) == 3 {
+			previous.Tie = after[2].(int64)
+		}
 	}
 	for i, h := range resp.Hits.Rows {
 		record, key, err := r.orderedRecord(h, previous)
@@ -142,7 +153,7 @@ func (r Reader) record(h hit) (source.Record, sortKey, error) {
 			return row, key, fieldError(h, m.role, m.column, m.kind)
 		}
 	}
-	if len(h.Sort) != 2 || string(h.Sort[0]) == "null" || json.Unmarshal(h.Sort[0], &key.Time) != nil || json.Unmarshal(h.Sort[1], &key.ID) != nil ||
+	if !r.validTie(h.Sort, &key) || string(h.Sort[0]) == "null" || json.Unmarshal(h.Sort[0], &key.Time) != nil || json.Unmarshal(h.Sort[1], &key.ID) != nil ||
 		key.Time != occurred || key.ID != row.ID || len(key.ID) > 512 {
 		return row, key, errors.New("invalid Elasticsearch sort key")
 	}
@@ -223,7 +234,7 @@ func (r Reader) orderedRecord(h hit, previous sortKey) (source.Record, sortKey, 
 	if err != nil {
 		return source.Record{}, sortKey{}, err
 	}
-	if previous.ID != "" && (key.Time < previous.Time || (key.Time == previous.Time && key.ID <= previous.ID)) {
+	if previous.ID != "" && (key.Time < previous.Time || (key.Time == previous.Time && (key.ID < previous.ID || key.ID == previous.ID && key.Tie <= previous.Tie))) {
 		return source.Record{}, sortKey{}, errors.New("unordered or repeated Elasticsearch sort key")
 	}
 	return record, key, nil

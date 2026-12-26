@@ -60,6 +60,9 @@ func (m Measure) validate(op Operation) error {
 	if strings.TrimSpace(m.Property) == "" || !m.Type.Numeric() {
 		return errors.New("require a numeric non-identity property")
 	}
+	if !m.Type.AcceptsBoundUnit(m.BoundUnit) {
+		return errors.New("incompatible bound unit")
+	}
 	found := false
 	for _, allowed := range m.Allowed {
 		if allowed != Average && allowed != Sum {

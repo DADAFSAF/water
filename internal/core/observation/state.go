@@ -8,10 +8,11 @@ import (
 )
 
 // StateRule describes a property observed as state and its optional authoritative source.
-// Values must already be normalized to the declared type and unit.
+// Values use the declared unit. A zero Type keeps exact text comparison.
 type StateRule struct {
 	Property  string
 	Authority string
+	Type      model.Scalar
 }
 
 // State retains the latest evidence from each source even on disagreement.
@@ -26,12 +27,21 @@ type State struct {
 // At resolves the last visible property assertions at the effective time.
 // An absent authority leaves the decision to the available evidence.
 func (r StateRule) At(subject model.ObjectRef, at, cutoff time.Time, rows []Fact) (State, error) {
-	if r.Property == "" {
-		return State{}, errors.New("missing state property")
-	}
 	facts, err := FactsAt(subject, at, cutoff, rows)
 	if err != nil {
 		return State{}, err
+	}
+	return r.FromVisible(facts)
+}
+
+// ErrMissingStateValue distinguishes a relationship from a state assertion.
+var ErrMissingStateValue = errors.New("state property requires a value")
+
+// FromVisible resolves a property from the ordered output of FactsAt.
+// Callers can share one revision selection across several state properties.
+func (r StateRule) FromVisible(facts []Fact) (State, error) {
+	if r.Property == "" {
+		return State{}, errors.New("missing state property")
 	}
 	var out State
 	latest := make(map[string]time.Time)
@@ -40,43 +50,45 @@ func (r StateRule) At(subject model.ObjectRef, at, cutoff time.Time, rows []Fact
 			continue
 		}
 		if f.Value == nil {
-			return State{}, errors.New("state property requires a value")
+			return State{}, ErrMissingStateValue
 		}
 		latest[f.Source] = f.Occurred
 	}
 	for _, f := range facts {
 		if f.Name == r.Property && f.Occurred.Equal(latest[f.Source]) {
-			out.Evidence = append(out.Evidence, f)
+			out.Evidence = append(out.Evidence, f.clone())
 		}
 	}
-	out.resolve(r.Authority)
+	out.resolve(r)
 	return out, nil
 }
 
-func (s *State) resolve(authority string) {
+func (s *State) resolve(rule StateRule) {
 	var anyValue, authoritative *model.Value
 	authorityConflict := false
 	for _, f := range s.Evidence {
-		if anyValue != nil && *anyValue != *f.Value {
+		value := *f.Value
+		if value.Null && value.Unit == "" {
+			value.Unit = rule.Type.Unit
+		} else if !value.Null {
+			value.Text = rule.Type.ComparisonText(value.Text)
+		}
+		if anyValue != nil && *anyValue != value {
 			s.Conflict = true
 		}
-		anyValue = f.Value
-		if f.Source == authority {
-			if authoritative != nil && *authoritative != *f.Value {
+		anyValue = &value
+		if f.Source == rule.Authority {
+			if authoritative != nil && *authoritative != value {
 				authorityConflict = true
 			}
-			authoritative = f.Value
+			authoritative = &value
 		}
 	}
 	switch {
 	case authoritative != nil && !authorityConflict:
-		s.AuthorityUsed = authority
+		s.AuthorityUsed = rule.Authority
 		s.Value = authoritative
 	case !s.Conflict:
 		s.Value = anyValue
-	}
-	if s.Value != nil {
-		value := *s.Value
-		s.Value = &value
 	}
 }

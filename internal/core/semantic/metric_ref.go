@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/DADAFSAF/water/internal/core/model"
 )
@@ -31,10 +32,14 @@ type BoundMetric struct {
 	definition MetricRef
 }
 
+func (o Ontology) acceptsFact(m MetricRef) bool {
+	t, ok := o.types[m.FactType]
+	return ok && strings.TrimSpace(m.Code) != "" && m.Schema == o.ref && slices.Equal(m.FactKeys, t.keys)
+}
+
 // BindMetric validates references against the supplied version snapshot.
 func (o Ontology) BindMetric(m MetricRef) (BoundMetric, error) {
-	t, ok := o.types[m.FactType]
-	if !ok || m.Code == "" || m.Schema != o.ref || !slices.Equal(m.FactKeys, t.keys) {
+	if !o.acceptsFact(m) {
 		return BoundMetric{}, errors.New("invalid metric schema or fact key")
 	}
 	target, err := o.pathTarget(m.FactType, m.Path)

@@ -45,7 +45,7 @@ func TestCursorRequiresRegisteredResourceAndClock(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); writeLogs(t, w, "P", []string{"a", "b"}) }))
 	defer server.Close()
-	entry := fmt.Sprintf(`{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs","project_field":"service.name"}`, server.URL)
+	entry := fmt.Sprintf(`{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"live_paging":true,"index":"logs","project_field":"service.name"}`, server.URL)
 	reg, err := NewRegistry("[" + entry + "," + strings.Replace(entry, `"1"`, `"2"`, 1) + "]")
 	if err != nil {
 		t.Fatal(err)
@@ -61,10 +61,10 @@ func TestCursorRequiresRegisteredResourceAndClock(t *testing.T) {
 		raw := fmt.Sprintf(`{"Scope":%q,"Key":{%s"ID":"a"}}`, reader.scope(q), clock)
 		return base64.RawURLEncoding.EncodeToString([]byte(raw))
 	}
-	for _, clock := range []string{"", `"Time":null,`} {
+	for _, clock := range []string{"", `"Time":null,`, `"Time":5,"time":0,`} {
 		q.Cursor = token(clock)
 		if _, err = r.Read(t.Context(), q); !errors.Is(err, source.ErrInvalidCursor) {
-			t.Errorf("accepted missing clock: %v", err)
+			t.Errorf("accepted missing or ambiguous clock: %v", err)
 		}
 	}
 	q.Cursor = token(`"Time":0,`)

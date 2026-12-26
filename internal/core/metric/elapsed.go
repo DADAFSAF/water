@@ -13,36 +13,34 @@ type ElapsedCandidate struct {
 // SelectElapsedEvent keeps the latest revision of each record, then requires
 // exactly one live event. A same-revision disagreement is not a tie breaker.
 func SelectElapsedEvent(records []ElapsedCandidate, cutoff int64) (int64, string) {
-	type entry struct {
-		record   ElapsedCandidate
-		conflict bool
+	type version struct {
+		id       string
+		revision int
 	}
-	latest := make(map[string]entry)
+	seen := make(map[version]ElapsedCandidate)
+	latest := make(map[string]ElapsedCandidate)
 	for _, r := range records {
 		if r.AvailableUS > cutoff {
 			continue
 		}
-		prior, exists := latest[r.ID]
-		if !exists || prior.record.Revision < r.Revision {
-			latest[r.ID] = entry{record: r}
-		} else if prior.record.Revision == r.Revision && prior.record != r {
-			prior.conflict = true
-			latest[r.ID] = prior
+		key := version{r.ID, r.Revision}
+		if previous, ok := seen[key]; ok && previous != r {
+			return 0, "conflicting_revision"
+		}
+		seen[key] = r
+		if prior, ok := latest[r.ID]; !ok || prior.Revision < r.Revision {
+			latest[r.ID] = r
 		}
 	}
 	var count int
 	var at int64
-	var conflict bool
-	for _, e := range latest {
-		conflict = conflict || e.conflict
-		if !e.record.Retracted && e.record.OccurredUS <= cutoff {
+	for _, r := range latest {
+		if !r.Retracted && r.OccurredUS <= cutoff {
 			count++
-			at = e.record.OccurredUS
+			at = r.OccurredUS
 		}
 	}
 	switch {
-	case conflict:
-		return 0, "conflicting_revision"
 	case count == 0:
 		return 0, "missing_observation"
 	case count > 1:

@@ -101,7 +101,7 @@
 | events | Event[]，可选 | 同一受权来源的事件。不同来源不要混传，事件按 id 区分 |
 | coverage | Coverage，可选 | 来源确认的覆盖区间。start 包含，end 不含，available_at 是确认可知的时间。三项均为时间，调用方保证区间有效 |
 
-[内联定义示例](../../testdata/lifecycle/definition.yaml) 中 namespace 表示命名空间，subject 为对象类型，identity 为有序且不重复的键名数组，axis 是状态轴，start 和 target 是互不相同的起止状态。六项都需要填写。
+[内联定义示例](../../testdata/lifecycle/definition.yaml) 中 namespace 表示命名空间，subject 为对象类型，identity 为有序且不重复的键名数组，axis 是状态轴，start 和 target 是互不相同的起止状态。前三项必填。axis、start、target 按需一起提供。可选 states 列出全部允许状态，包含起止状态且不可重复。无状态轴时不支持时间线和演化。成员汇总的 member_keys、group_keys 分别规定 member_key、group_key 的 Name 顺序，每项用 Value 传值。见[状态轴与复合身份](README.md#state-identity)。
 
 ### Event
 

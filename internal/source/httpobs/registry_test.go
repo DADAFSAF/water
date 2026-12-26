@@ -36,3 +36,12 @@ func TestRegistryMatchesExactBinding(t *testing.T) {
 		t.Fatal("duplicate source registration accepted")
 	}
 }
+
+func TestRegistryRejectsAmbiguousConfig(t *testing.T) {
+	const row = `[{"scope":"project","service":"mall","contract":"v1","url":"http://127.0.0.1:8099/pay",`
+	for _, tail := range []string{`"analysis":null`, `"scope":"other"`, `"SCO\u0050E":"other"`, `"member_sums":true,"member_sums":false`} {
+		if _, err := NewRegistry(row + tail + "}]"); err == nil {
+			t.Errorf("accepted %s", tail)
+		}
+	}
+}

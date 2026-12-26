@@ -43,18 +43,19 @@ type Exclusion struct {
 
 // Result records the selected steps and their calculation boundary.
 type Result struct {
-	Provenance *Provenance      `json:"provenance,omitempty"`
-	Object     string           `json:"object_id"`
-	Axis       string           `json:"axis"`
-	Initial    string           `json:"initial_state"`
-	Final      string           `json:"final_state"`
-	Applied    []Change         `json:"applied"`
-	Excluded   []Exclusion      `json:"excluded"`
-	Start      int64            `json:"window_start_us"`
-	End        int64            `json:"window_end_us"`
-	Cutoff     int64            `json:"as_of_us"`
-	Coverage   *TrackCoverage   `json:"coverage,omitempty"`
-	Intervals  []ClosedInterval `json:"closed_intervals,omitempty"`
+	IntervalStates *IntervalStates  `json:"interval_states,omitempty"`
+	Provenance     *Provenance      `json:"provenance,omitempty"`
+	Object         string           `json:"object_id"`
+	Axis           string           `json:"axis"`
+	Initial        string           `json:"initial_state"`
+	Final          string           `json:"final_state"`
+	Applied        []Change         `json:"applied"`
+	Excluded       []Exclusion      `json:"excluded"`
+	Start          int64            `json:"window_start_us"`
+	End            int64            `json:"window_end_us"`
+	Cutoff         int64            `json:"as_of_us"`
+	Coverage       *TrackCoverage   `json:"coverage,omitempty"`
+	Intervals      []ClosedInterval `json:"closed_intervals,omitempty"`
 }
 
 // Problem identifies an unsuccessful calculation without exposing partial output.
@@ -93,6 +94,9 @@ func Run(ctx context.Context, src Source, in Request, apply Engine) (Result, *Pr
 	if src.History != nil {
 		var problem *Problem
 		in.Changes, coverage, problem = src.load(ctx, in)
+		if ctx.Err() != nil {
+			return Result{}, &Problem{Code: "cancelled"}
+		}
 		if problem != nil {
 			return Result{}, problem
 		}
@@ -100,6 +104,7 @@ func Run(ctx context.Context, src Source, in Request, apply Engine) (Result, *Pr
 			if !state(src.Definition, coverage.Initial) || (in.Initial != "" && in.Initial != coverage.Initial) {
 				return Result{}, &Problem{Code: "missing_or_conflicting_initial_evidence"}
 			}
+			coverage = new(*coverage)
 			in.Initial = coverage.Initial
 		}
 	}
@@ -109,7 +114,7 @@ func Run(ctx context.Context, src Source, in Request, apply Engine) (Result, *Pr
 func validateRequest(src Source, in Request) (string, bool) {
 	d := src.Definition
 	object, err := identity(d, in.Values)
-	valid := err == nil && in.Start != nil && in.End != nil && *in.Start < *in.End && in.Cutoff != nil &&
+	valid := d.HasAxis() && err == nil && in.Start != nil && in.End != nil && *in.Start < *in.End && in.Cutoff != nil &&
 		(in.Changes == nil) == (src.History != nil) && (state(d, in.Initial) || (in.Initial == "" && src.History != nil && src.History.ReadSnapshot != nil))
 	return object, valid
 }
@@ -146,6 +151,12 @@ func checkedHistory(changes []Change, coverage *TrackCoverage, err error) ([]Cha
 	return changes, coverage, nil
 }
 
+// IntervalStates names the two boundaries of a round on a multi-state axis.
+type IntervalStates struct {
+	Start  string `json:"start"`
+	Target string `json:"target"`
+}
+
 func evolve(ctx context.Context, src Source, in Request, object string, apply Engine, coverage *TrackCoverage) (Result, *Problem) {
 	d := src.Definition
 	seen := map[revisionKey]Change{}
@@ -165,7 +176,11 @@ func evolve(ctx context.Context, src Source, in Request, object string, apply En
 		return Result{}, &Problem{Code: "cancelled"}
 	}
 	result.Excluded = append(result.Excluded, excluded...)
+	// Only the selected source can attest coverage, including its absence.
 	result.Coverage = coverage
+	if len(d.States) > 2 {
+		result.IntervalStates = &IntervalStates{Start: d.Start, Target: d.Target}
+	}
 	result.Intervals = closedIntervals(result.Applied, d.Start, d.Target, coverage)
 	return withProvenance(src, seen, result)
 }
@@ -190,7 +205,7 @@ func identity(d semantic.Definition, values []string) (string, error) {
 }
 
 func state(d semantic.Definition, s string) bool {
-	return s == d.Start || s == d.Target
+	return d.AllowsState(s)
 }
 
 type revisionKey struct {
@@ -269,6 +284,13 @@ func selectedChanges(ctx context.Context, d semantic.Definition, latest map[stri
 		if !state(d, c.From) || !state(d, c.To) || c.From == c.To || (c.Position == nil) != (c.Scope == "") ||
 			c.Position != nil && strings.TrimSpace(c.Scope) == "" {
 			return nil, nil, &Problem{Code: "invalid_input", IDs: []string{id}}
+		}
+		// The engine returns applied changes as evidence. A reader may reuse
+		// its snapshot on a later replay, so detach the selected timestamps.
+		c.Occurred = new(*c.Occurred)
+		c.Available = new(*c.Available)
+		if c.Position != nil {
+			c.Position = new(*c.Position)
 		}
 		selected = append(selected, c)
 	}

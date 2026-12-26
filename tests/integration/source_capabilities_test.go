@@ -46,7 +46,11 @@ func TestBoundSourceCapabilities(t *testing.T) {
 			}
 		}
 		assertAttemptPages(t, h, token, base)
+		assertAnalysisParts(t, h, token, base, "ok", "ok")
+		assertAbsentRegistries(t, store, token, base, window)
+		assertAnalysisParts(t, h, token, base, "ok", "ok")
 		esTimedOut.Store(true)
+		assertAnalysisParts(t, h, token, base, "ok", "timeout")
 		detail := h.call(t, token, "POST", base+"/observations/attempts", attemptPageRequest(), 504)
 		if _, ok := detail["page"]; ok {
 			t.Fatal("timed-out Elasticsearch response returned an observation page", detail)
@@ -58,12 +62,29 @@ func TestBoundSourceCapabilities(t *testing.T) {
 
 		esTimedOut.Store(false)
 		closeDB(t, pg)
+		assertAnalysisParts(t, h, token, base, "unavailable", "ok")
 		failed := h.call(t, token, "POST", base+"/counts/requests", window, 502)
 		if _, ok := failed["count"]; ok {
 			t.Fatal("failed PostgreSQL query returned a count", failed)
 		}
 		assertAttemptPages(t, h, token, base)
 	})
+}
+
+func assertAnalysisParts(t *testing.T, h datasetHTTP, token, base, count, evidence string) {
+	t.Helper()
+	body := map[string]any{"object_id": "R", "start_us": 0, "end_us": 10, "as_of_us": 3, "page_size": 2, "evidence_dataset": "attempts"}
+	got := h.call(t, token, "POST", base+"/analysis/requests", body, 200)
+	a, e := got["aggregate"].(map[string]any), got["evidence"].(map[string]any)
+	if a["status"] != count || e["status"] != evidence || got["partial"] != (count != "ok" || evidence != "ok") {
+		t.Fatal(got)
+	}
+	if count == "ok" && a["count"] != float64(4) || count != "ok" && a["count"] != nil {
+		t.Fatal(got)
+	}
+	if (e["page"] != nil) != (evidence == "ok") {
+		t.Fatal(got)
+	}
 }
 
 func capabilityRouter(t *testing.T, store postgres.Store, db *sql.DB, schema, origin string) (datasetHTTP, string) {
@@ -82,14 +103,14 @@ func searchFixtureRouter(t *testing.T, store postgres.Store, db *sql.DB, schema 
 
 func searchFixture(t *testing.T, origin, index, keyEnv string) *elasticsearch.Registry {
 	t.Helper()
-	es, err := elasticsearch.NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%q,"index":%q,"api_key_env":%q}]`, origin, index, keyEnv))
+	es, err := elasticsearch.NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%q,"live_paging":true,"index":%q,"api_key_env":%q}]`, origin, index, keyEnv))
 	requireDirectorySQL(t, err)
 	return es
 }
 
-func publishSourceCapabilities(t *testing.T, store postgres.Store) string {
+func publishSourceCapabilities(t *testing.T, store postgres.Store, bindings ...catalog.HTTPBinding) string {
 	t.Helper()
-	form := catalog.BoundDraft{Scope: "P", Datasets: []catalog.DatasetBinding{
+	form := catalog.BoundDraft{Scope: "P", HTTP: bindings, Datasets: []catalog.DatasetBinding{
 		{Dataset: "requests", Adapter: "postgres", Source: "pg", Resource: "requests", DatasetMapping: catalog.DatasetMapping{Version: "v1",
 			Fields: map[string]string{"project_id": "project", "occurred_at_us": "occurred", "available_at_us": "available", "module_id": "module"}}},
 		attemptDataset(),
@@ -168,4 +189,20 @@ func assertAttemptPages(t *testing.T, h datasetHTTP, token, base string) {
 func attemptDataset() catalog.DatasetBinding {
 	return catalog.DatasetBinding{Dataset: "attempts", Adapter: "elasticsearch", Source: "es", Resource: "attempts", DatasetMapping: catalog.DatasetMapping{Version: "v1",
 		Fields: map[string]string{"project_id": "project", "object_id": "object", "occurred_at_us": "occurred", "available_at_us": "available", "record_id": "row", "revision": "revision", "message": "message"}}}
+}
+
+func assertAbsentRegistries(t *testing.T, store postgres.Store, token, base string, window map[string]any) {
+	t.Helper()
+	d := transport.Directory{Bindings: store}
+	clients := []transport.Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}
+	h := datasetHTTP{d.Routes(store, nil, clients, nil, nil, nil)}
+	for path, body := range map[string]any{"/counts/requests": window, "/observations/attempts": attemptPageRequest()} {
+		got := h.call(t, token, "POST", base+path, body, 503)
+		if got["code"] != "source_unconfigured" || got["count"] != nil || got["page"] != nil {
+			t.Fatal(path, got)
+		}
+	}
+	h.call(t, token, "POST", base+"/observations/missing", attemptPageRequest(), 404)
+	h.call(t, token, "POST", base+"/observations/requests", attemptPageRequest(), 422)
+	assertAnalysisParts(t, h, token, base, "unavailable", "unavailable")
 }

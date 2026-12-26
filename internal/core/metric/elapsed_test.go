@@ -8,6 +8,8 @@ import (
 func TestElapsedSelection(t *testing.T) {
 	a := ElapsedCandidate{ID: "a", Revision: 1, OccurredUS: 7, AvailableUS: 1}
 	updated := ElapsedCandidate{ID: "a", Revision: 2, OccurredUS: 9, AvailableUS: 2}
+	conflict := a
+	conflict.OccurredUS, conflict.AvailableUS = 5, 8
 	withdrawn := updated
 	withdrawn.Retracted = true
 	for _, tc := range []struct {
@@ -15,6 +17,9 @@ func TestElapsedSelection(t *testing.T) {
 		cutoff, want int64
 		reason       string
 	}{
+		{[]ElapsedCandidate{updated, a, conflict}, 9, 0, "conflicting_revision"},
+		{[]ElapsedCandidate{a, conflict, withdrawn}, 9, 0, "conflicting_revision"},
+		{[]ElapsedCandidate{conflict, a, updated}, 7, 0, "missing_observation"},
 		{[]ElapsedCandidate{updated, a, updated}, 9, 9, ""},
 		{[]ElapsedCandidate{updated, a}, 1, 0, "missing_observation"},
 		{[]ElapsedCandidate{withdrawn, a}, 9, 0, "missing_observation"},

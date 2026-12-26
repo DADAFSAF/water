@@ -116,18 +116,45 @@ func ordered(selected revisionSet[PropertyRecord], at time.Time) []PropertyRecor
 			out = append(out, f)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if !a.Occurred.Equal(b.Occurred) {
-			return a.Occurred.Before(b.Occurred)
-		}
-		if a.Source != b.Source {
-			return a.Source < b.Source
-		}
-		return a.ID < b.ID
-	})
+	sort.Slice(out, func(i, j int) bool { return earlier(out[i].Fact, out[j].Fact) })
 	return out
 }
+
+func earlier(a, b Fact) bool {
+	if !a.Occurred.Equal(b.Occurred) {
+		return a.Occurred.Before(b.Occurred)
+	}
+	if a.Source != b.Source {
+		return a.Source < b.Source
+	}
+	return a.ID < b.ID
+}
+
+// MergeVisible merges disjoint sources already selected by FactsAt. Keeping
+// chronological order preserves all ties for authoritative state resolution.
+func MergeVisible(left, right []Fact) []Fact {
+	if len(left) == 0 {
+		return right
+	}
+	if len(right) == 0 {
+		return left
+	}
+	out := make([]Fact, 0, len(left)+len(right))
+	for len(left) > 0 && len(right) > 0 {
+		if earlier(right[0], left[0]) {
+			out = append(out, right[0])
+			right = right[1:]
+		} else {
+			out = append(out, left[0])
+			left = left[1:]
+		}
+	}
+	out = append(out, left...)
+	return append(out, right...)
+}
+
+// ErrConflictingRevision identifies different assertions of one revision.
+var ErrConflictingRevision = errors.New("conflicting revision")
 
 type revisionSet[T any] struct {
 	latest map[record]version
@@ -142,7 +169,7 @@ func (s revisionSet[T]) add(subject string, f Fact, item T) error {
 	id := record{subject, f.Source, f.ID}
 	v := version{id, f.Revision}
 	if old, ok := s.seen[v]; ok && !reflect.DeepEqual(old, item) {
-		return errors.New("conflicting revision")
+		return ErrConflictingRevision
 	}
 	s.seen[v] = item
 	if s.latest[id].revision < f.Revision {

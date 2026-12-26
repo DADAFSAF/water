@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DADAFSAF/water/internal/core/analysis"
@@ -263,7 +264,7 @@ func (r trendRead) readSummary(ctx context.Context, p *TrendPoint, args []any) e
 	if err := rows.Scan(&p.Version, &p.Count); err != nil {
 		return err
 	}
-	if rows.Next() || p.Version == "" || p.Count == nil || *p.Count < 0 {
+	if rows.Next() || strings.TrimSpace(p.Version) == "" || p.Count == nil || *p.Count < 0 {
 		return errors.New("invalid or ambiguous daily summary")
 	}
 	p.Summary = true
@@ -285,7 +286,7 @@ func (p TrendPoint) span() int64 {
 
 func (t *Trend) align() {
 	a, b := &t.Previous, &t.Current
-	span := min(a.span(), b.span())
+	span := analysis.CommonSpan(a.End-a.Start, b.End-b.Start, a.span(), b.span())
 	switch {
 	case a.Version != b.Version:
 		t.Reason = "rule_changed"

@@ -374,3 +374,48 @@ func TestCancelReceiptPrecedesWorkerExit(t *testing.T) {
 		t.Logf("virtual time: cancellation acknowledged at %v, engine exited at %v", ack, exit)
 	})
 }
+
+func TestHistoryReadInterruptionAndReplay(t *testing.T) {
+	src, req := sample()
+	src.Publication = "pub"
+	changes := req.Changes
+	req.Changes = nil
+	coverage := &task.TrackCoverage{Initial: "A", Complete: true, Evidence: "checkpoint"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	src.History = &task.History{Scope: src.Scope, Publication: src.Publication, BindingDigest: "binding",
+		ReadSnapshot: func(readCtx context.Context, _ []string, _ task.Request) ([]task.Change, *task.TrackCoverage, error) {
+			if readCtx == ctx {
+				cancel()
+				return nil, nil, readCtx.Err()
+			}
+			return changes, coverage, nil
+		}}
+	if out, problem := task.Run(ctx, src, req, yi.ApplyContext); problem == nil || problem.Code != "cancelled" || out.Provenance != nil {
+		t.Error("interrupted history", out, problem)
+	}
+	first, problem := task.Run(t.Context(), src, req, yi.ApplyContext)
+	if problem != nil || len(first.Applied) != 1 {
+		t.Fatal(first, problem)
+	}
+	*first.Applied[0].Occurred = 99
+	*first.Applied[0].Available = 100
+	first.Coverage.Evidence = "edited"
+	again, problem := task.Run(t.Context(), src, req, yi.ApplyContext)
+	if problem != nil || again.Final != "B" || len(again.Applied) != 1 || *again.Applied[0].Occurred != 10 || again.Coverage.Evidence != "checkpoint" || *again.Provenance != *first.Provenance {
+		t.Fatal("replay changed", again, problem)
+	}
+}
+
+func TestOnlySourceCanConfirmHistoryCoverage(t *testing.T) {
+	src, req := sample()
+	apply := func(ctx context.Context, object, axis string, in task.Request) (task.Result, *task.Problem) {
+		out, problem := yi.ApplyContext(ctx, object, axis, in)
+		out.Coverage = &task.TrackCoverage{Complete: true, Initial: in.Initial, Evidence: "not supplied by source"}
+		return out, problem
+	}
+	got, problem := task.Run(t.Context(), src, req, apply)
+	if problem != nil || got.Coverage != nil || len(got.Intervals) != 0 || got.Final != "B" {
+		t.Fatal(got, problem)
+	}
+}

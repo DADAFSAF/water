@@ -120,15 +120,20 @@ func elapsedHistory(rows *sql.Rows, q source.Query) (source.Page, error) {
 func elapsedWindow(history []elapsedRevision, latest map[string]int, q source.Query) (source.Page, error) {
 	complete := len(history) > 0
 	page := source.Page{ObjectID: q.ObjectID, Existence: "unknown", Items: []source.Record{}, Coverage: source.Coverage{Complete: &complete}}
-	seen := map[string]elapsedRevision{}
+	type version struct {
+		id     string
+		number int
+	}
+	seen := map[version]elapsedRevision{}
 	for _, item := range history {
+		key := version{item.ID, item.Revision}
+		if prev, ok := seen[key]; ok && (*prev.Occurred != *item.Occurred || *prev.Available != *item.Available || prev.Retracted != item.Retracted || prev.covered != item.covered) {
+			return source.Page{}, source.ErrElapsedConflict
+		}
+		seen[key] = item
 		if latest[item.ID] != item.Revision {
 			continue
 		}
-		if prev, ok := seen[item.ID]; ok && (*prev.Occurred != *item.Occurred || *prev.Available != *item.Available || prev.Retracted != item.Retracted || prev.covered != item.covered) {
-			return source.Page{}, errors.New("conflicting elapsed revision")
-		}
-		seen[item.ID] = item
 		complete = complete && item.covered
 		if *item.Occurred >= q.StartUS && *item.Occurred < q.EndUS {
 			page.Items = append(page.Items, item.Record)

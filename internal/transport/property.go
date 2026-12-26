@@ -149,13 +149,16 @@ func (q propertyInput) record(row propertyRow) (observation.PropertyRecord, erro
 
 func (q propertyInput) inspect() (propertyOutput, error) {
 	var out propertyOutput
-	rows := make([]observation.PropertyRecord, len(q.Records))
-	for i, row := range q.Records {
+	rows := make([]observation.PropertyRecord, 0, len(q.Records))
+	for _, row := range q.Records {
+		if memberTime(row.Available) && *row.Available > *q.AsOf {
+			continue
+		}
 		r, err := q.record(row)
 		if err != nil {
 			return out, err
 		}
-		rows[i] = r
+		rows = append(rows, r)
 	}
 	at, cutoff := time.UnixMicro(*q.At), time.UnixMicro(*q.AsOf)
 	h, err := timeline.InspectProperty(q.Property, q.Subject, at, cutoff, rows)
@@ -180,16 +183,11 @@ func (q propertyInput) inspect() (propertyOutput, error) {
 			item.Text = &row.Value.Text
 		}
 		q.Records = append(q.Records, item)
-		fact := row.Fact
-		if !item.Null {
-			value := *fact.Value
-			value.Text = q.Property.Type.ComparisonText(value.Text)
-			fact.Value = &value
-		}
-		facts = append(facts, fact)
+		facts = append(facts, row.Fact)
 	}
-	rule := observation.StateRule{Property: q.Property.Name, Authority: q.Authority}
-	state, err := rule.At(q.Subject, at, cutoff, facts)
+	rule := observation.StateRule{Property: q.Property.Name, Authority: q.Authority, Type: q.Property.Type}
+	// InspectProperty already selected and ordered visible revisions.
+	state, err := rule.FromVisible(facts)
 	if err != nil {
 		return out, err
 	}

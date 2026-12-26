@@ -14,6 +14,7 @@ import (
 	"github.com/DADAFSAF/water/internal/core/model"
 	waterquery "github.com/DADAFSAF/water/internal/query"
 	"github.com/DADAFSAF/water/internal/source"
+	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
 )
 
 const elapsedPattern = "POST /v1/projects/{project}/publications/{publication}/elapsed"
@@ -181,6 +182,10 @@ func elapsedReadResult(side elapsedSide, pages waterquery.ObservationPages, err 
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		side.Reason = "source_timeout"
+	case errors.Is(err, pgsource.ErrAggregateUnconfigured):
+		side.Reason = "source_unconfigured"
+	case errors.Is(err, source.ErrElapsedConflict):
+		side.Reason = "conflicting_revision"
 	case errors.Is(err, waterquery.ErrObservationPageDrift):
 		side.Reason = "page_snapshot_changed"
 	case err != nil:
@@ -213,13 +218,18 @@ func elapsedEvent(page source.Page, cutoff int64) (int64, string) {
 func (d Directory) elapsedPG(ctx context.Context, project string, q source.Query, side elapsedSide, b catalog.DatasetBinding) elapsedSide {
 	side.Adapter = "postgres"
 	side.Service, side.Contract = b.Source, b.Version
+	if ctx.Err() != nil {
+		side.Reason = "source_timeout"
+		return side
+	}
 	if d.CountSources == nil {
 		side.Reason = "source_unconfigured"
 		return side
 	}
 	page, err := d.CountSources.ElapsedPage(ctx, project, b, q)
 	if err != nil {
-		if ctx.Err() != nil {
+		// A completed revision check remains conclusive even if the other side exhausts the budget.
+		if ctx.Err() != nil && !errors.Is(err, source.ErrElapsedConflict) {
 			err = ctx.Err()
 		}
 		return elapsedReadResult(side, waterquery.ObservationPages{}, err, q.AsOfUS)

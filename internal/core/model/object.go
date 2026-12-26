@@ -3,6 +3,8 @@ package model
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 )
 
 // KeyPart preserves one declared identity field without numeric coercion.
@@ -32,14 +34,19 @@ type Thing struct {
 	Properties map[string]Value
 }
 
+// ValidIdentityText rejects ambiguous keys without trimming or parsing their spelling.
+func ValidIdentityText(text string) bool {
+	return text != "" && strings.TrimSpace(text) == text && utf8.ValidString(text)
+}
+
 // Index preserves the declared compound key order and field boundaries.
 func (r ObjectRef) Index() (string, error) {
-	if r.Namespace == "" || r.TypeCode == "" || len(r.Key) == 0 {
+	if !ValidIdentityText(r.Namespace) || !ValidIdentityText(r.TypeCode) || len(r.Key) == 0 {
 		return "", errors.New("missing identity")
 	}
 	seen := map[string]bool{}
 	for _, k := range r.Key {
-		if k.Name == "" || k.Value == "" || seen[k.Name] {
+		if !ValidIdentityText(k.Name) || !ValidIdentityText(k.Value) || seen[k.Name] {
 			return "", errors.New("invalid key")
 		}
 		seen[k.Name] = true

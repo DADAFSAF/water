@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/DADAFSAF/water/internal/core/model"
+
 	"github.com/DADAFSAF/water/internal/budget"
 	"github.com/DADAFSAF/water/internal/catalog"
 	"github.com/DADAFSAF/water/internal/core/semantic"
@@ -14,15 +16,16 @@ import (
 const publishedMembersPattern = "POST /v1/projects/{project}/publications/{publication}/member-sums/{dataset}"
 
 type publishedMemberInput struct {
-	Path    catalog.MemberPath `json:"relationship_path,omitempty"`
-	Group   string             `json:"group_id"`
-	At      *int64             `json:"membership_at_us"`
-	ValueAt *int64             `json:"sample_at_us"`
-	Cutoff  *int64             `json:"as_of_us"`
+	GroupKey []model.KeyPart    `json:"group_key,omitempty"`
+	Path     catalog.MemberPath `json:"relationship_path,omitempty"`
+	Group    string             `json:"group_id"`
+	At       *int64             `json:"membership_at_us"`
+	ValueAt  *int64             `json:"sample_at_us"`
+	Cutoff   *int64             `json:"as_of_us"`
 }
 
 func (p publishedMemberInput) valid() bool {
-	return memberText(p.Group) && memberTime(p.At) && memberTime(p.ValueAt) && memberTime(p.Cutoff)
+	return (memberText(p.Group) && p.GroupKey == nil || p.Group == "" && len(p.GroupKey) > 1) && memberTime(p.At) && memberTime(p.ValueAt) && memberTime(p.Cutoff)
 }
 
 type publishedMemberResult struct {
@@ -40,7 +43,7 @@ type publishedMemberResult struct {
 func (d Directory) readPublishedMembers(w http.ResponseWriter, r *http.Request) {
 	var input publishedMemberInput
 	project, pub, dataset := r.PathValue("project"), r.PathValue("publication"), r.PathValue("dataset")
-	if !publicationID.MatchString(pub) || !draftCode.MatchString(dataset) || !decode(w, r, &input) || !input.valid() {
+	if !publicationID.MatchString(pub) || !catalog.ValidDataset(dataset) || !decodeNonNull(w, r, &input) || !input.valid() {
 		fail(w, r, "invalid member query", 400)
 		return
 	}
@@ -55,6 +58,15 @@ func (d Directory) readPublishedMembers(w http.ResponseWriter, r *http.Request) 
 	}
 	if b.MemberSum == nil {
 		fail(w, r, "member sum not declared", 422)
+		return
+	}
+	d.resolveMembers(ctx, w, r, b, input)
+}
+
+func (d Directory) resolveMembers(ctx context.Context, w http.ResponseWriter, r *http.Request, b catalog.PublishedHTTPBinding, input publishedMemberInput) {
+	var err error
+	if !memberIdentity(input.Group, input.GroupKey, b.MemberSum.GroupKeys) {
+		fail(w, r, "group key does not match published identity", 422)
 		return
 	}
 	input.Path, err = b.MemberSum.ResolvePath(b.Digest, input.Path)
@@ -81,7 +93,7 @@ func (d Directory) fetchMembers(ctx context.Context, w http.ResponseWriter, r *h
 		fail(w, r, "member source unsupported", 422)
 		return
 	}
-	q := source.MemberQuery{Path: input.Path, Project: project, Dataset: b.Dataset, Contract: b.Contract, Measure: b.MemberSum.Measure, Unit: b.MemberSum.Unit,
+	q := source.MemberQuery{MemberKeys: b.MemberSum.MemberKeys, GroupKeys: b.MemberSum.GroupKeys, GroupKey: input.GroupKey, Path: input.Path, Project: project, Dataset: b.Dataset, Contract: b.Contract, Measure: b.MemberSum.Measure, Unit: b.MemberSum.Unit,
 		Group: input.Group, At: *input.At, ValueAt: *input.ValueAt, Cutoff: *input.Cutoff}
 	snapshot, err := members.ReadMembers(ctx, q)
 	switch {

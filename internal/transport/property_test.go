@@ -47,6 +47,13 @@ func TestPropertyHistoryHTTP(t *testing.T) {
 	if !r.Conflict || r.Current != nil || r.Changes == nil || *r.Changes != 1 || len(r.Records) != 2 || len(r.Evidence) != 2 || r.Origin != "caller" {
 		t.Fatal(r)
 	}
+	saved := q.Records[2]
+	q.Records[2].Revision = 0
+	call("ok", 200)
+	*q.AsOf = 35
+	call("ok", 422)
+	*q.AsOf = 30
+	q.Records[2] = saved
 	q.Authority = "a"
 	r = call("ok", 200)
 	if !r.Conflict || r.AuthorityUsed != "a" || r.Current == nil || *r.Current != "ready" {

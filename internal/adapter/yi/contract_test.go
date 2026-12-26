@@ -10,6 +10,7 @@ import (
 	"github.com/DADAFSAF/water/internal/core/observation"
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/core/timeline"
+	"github.com/DADAFSAF/water/internal/task"
 	"github.com/DADAFSAF/yi/errcode"
 	"github.com/DADAFSAF/yi/evolution"
 	"github.com/DADAFSAF/yi/temporal"
@@ -79,5 +80,46 @@ func TestYiMissingPredecessor(t *testing.T) {
 	if !errors.As(err, &broken) || broken.Code != errcode.BrokenChain || broken.ChangeID != "return" ||
 		!reflect.DeepEqual(got, evolution.Result{}) {
 		t.Fatalf("missing predecessor: %+v %v", got, err)
+	}
+}
+
+func TestWaterRevisionSelectionBeforeYi(t *testing.T) {
+	d := semantic.Definition{Namespace: "p", Subject: "unit", Identity: []string{"site", "item"}, Axis: "phase", Start: "A", Target: "B"}
+	src := task.Source{Definition: d}
+	start, end, occurred, known, later := int64(0), int64(10), int64(2), int64(3), int64(15)
+	first := task.Change{ID: "x", Revision: 1, From: "A", To: "B", Occurred: &occurred, Available: &known}
+	fix := first
+	fix.Revision, fix.Available = 2, &later
+	conflict := first
+	conflict.Occurred, conflict.Available = &known, &later
+	req := task.Request{Values: []string{"01", "u|1"}, Initial: "A", Start: &start, End: &end, Cutoff: &known, Changes: []task.Change{fix, first, first, conflict}}
+	h, err := timeline.BuildAsOf(d, req.Values, nil, observation.Coverage{}, time.UnixMicro(end), time.UnixMicro(known))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := h.Subject.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		got, problem := task.Run(t.Context(), src, req, ApplyContext)
+		if problem != nil || got.Object != key || len(got.Applied) != 1 || got.Applied[0].Revision != want || got.Final != "B" {
+			t.Fatal(got, problem)
+		}
+	}
+	check(1)
+	req.Cutoff = &later
+	if _, problem := task.Run(t.Context(), src, req, ApplyContext); problem == nil || problem.Code != "duplicate_change_conflict" {
+		t.Fatal(problem)
+	}
+	req.Changes = req.Changes[:3]
+	check(2)
+	req.Values[1] = " u|1"
+	if _, problem := task.Run(t.Context(), src, req, ApplyContext); problem == nil || problem.Code != "invalid_input" {
+		t.Fatal(problem)
+	}
+	if _, err := timeline.BuildFor(d, req.Values, nil, observation.Coverage{}, time.UnixMicro(end)); err == nil {
+		t.Fatal("padded composite key accepted")
 	}
 }

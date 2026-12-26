@@ -31,6 +31,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/contract"
           "$RUNNER_TEMP/contract/bin/pip" install openapi-spec-validator==0.7.2 jsonschema==4.25.1
           "$RUNNER_TEMP/contract/bin/python" scripts/check_contract.py
+      - name: Test isolated release packaging
+        run: python3 -B scripts/test_package_release.py
+      - name: Check packaged waterd, catalog restore and two-instance routing
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          WATER_BINARY=$(python3 -B scripts/package_release.py --arch amd64)
+          go test -tags=integration,release_smoke -count=1 -timeout=5m -run '^TestOffline(Release|Handover)$' ./tests/integration -args -water.release="${WATER_BINARY:?missing release path}"
       - name: Compare published API with base
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}

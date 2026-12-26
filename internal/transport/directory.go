@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/source/elasticsearch"
 	"github.com/DADAFSAF/water/internal/source/httpobs"
 	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
@@ -94,7 +95,11 @@ func fields(name string, p catalog.Period) moduleFields {
 
 func (d Directory) create(endpoint bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var body endpointFields
+		var body struct {
+			endpointFields
+			Publication queryLabel                       `json:"type_publication_id"`
+			Groups      queryOption[semantic.Attributes] `json:"attributes"`
+		}
 		var module int64
 		var ok bool
 		if endpoint {
@@ -116,7 +121,11 @@ func (d Directory) create(endpoint bool) http.HandlerFunc {
 		var id int64
 		var err error
 		if endpoint {
-			id, err = d.Store.CreateEndpoint(ctx, project, catalog.Endpoint{ModuleID: module, Name: body.Name, Description: body.Description, Method: body.Method, Path: body.Path, Period: body.period()})
+			if (body.Publication != "" && !publicationID.MatchString(string(body.Publication))) || (body.Publication == "" && body.Groups.value != nil) {
+				directoryFailure(w, r, catalog.ErrEndpointType)
+				return
+			}
+			id, err = d.Store.CreateEndpoint(ctx, project, catalog.Endpoint{TypePublication: string(body.Publication), Attributes: body.Groups.value, ModuleID: module, Name: body.Name, Description: body.Description, Method: body.Method, Path: body.Path, Period: body.period()})
 		} else {
 			id, err = d.Store.CreateModule(ctx, catalog.Module{ProjectID: project, Name: body.Name, Period: body.period()})
 		}
@@ -195,6 +204,8 @@ func directoryFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
 	case errors.Is(err, catalog.ErrDirectoryNotFound):
 		fail(w, r, "directory record not found", 404)
+	case errors.Is(err, catalog.ErrEndpointType):
+		fail(w, r, "invalid endpoint type publication or attributes", 400)
 	case errors.Is(err, catalog.ErrDirectoryPeriod):
 		fail(w, r, "endpoint period must be within module period", 400)
 	default:

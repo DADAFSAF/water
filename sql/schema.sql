@@ -181,6 +181,21 @@ CREATE INDEX ON endpoints(module_id, id);
     ELSIF existing <> '817d1787e85d2ce07b0c2fcaa5c5a257e2135dea203a364f3763b18ee256b6a7' THEN
         RAISE EXCEPTION 'Migration changed: 009_endpoints.sql';
     END IF;
+
+    -- 010_endpoint_type.sql
+    SELECT digest INTO existing FROM public.water_migrations WHERE name = '010_endpoint_type.sql';
+    IF NOT FOUND THEN
+ALTER TABLE endpoints
+    ADD COLUMN type_publication_id uuid REFERENCES publications(id),
+    ADD COLUMN attributes jsonb,
+    ADD CONSTRAINT endpoint_attributes_check CHECK (
+        attributes IS NULL OR (type_publication_id IS NOT NULL AND jsonb_typeof(attributes) = 'object')
+    );
+        INSERT INTO public.water_migrations(name, digest)
+        VALUES ('010_endpoint_type.sql', 'abe98edb877999408404507fabd5aaa432176fe8b45f552fe027726718e02fc8');
+    ELSIF existing <> 'abe98edb877999408404507fabd5aaa432176fe8b45f552fe027726718e02fc8' THEN
+        RAISE EXCEPTION 'Migration changed: 010_endpoint_type.sql';
+    END IF;
 END;
 $water_schema$;
 COMMIT;

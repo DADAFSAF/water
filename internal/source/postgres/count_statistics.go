@@ -9,9 +9,6 @@ type countResult struct {
 }
 
 func (r countReader) validMeasures() bool {
-	if (r.known == "") != (r.failed == "") || r.raw != "" && r.known == "" {
-		return false
-	}
 	for _, name := range []string{r.known, r.failed, r.duration, r.raw} {
 		if name != "" && !identifier.MatchString(name) {
 			return false

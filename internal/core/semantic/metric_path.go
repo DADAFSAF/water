@@ -17,7 +17,7 @@ func (e *PathRequired) Error() string { return "select a declared relationship p
 // Pass the requested directions in m.Path and trusted candidates separately.
 // BindMetric retains its original meaning for direct facts with no path.
 func (o Ontology) BindRelatedMetric(m MetricRef, target string, candidates [][]string) (BoundMetric, error) {
-	if m.Schema != o.ref {
+	if !o.acceptsFact(m) {
 		return BoundMetric{}, errors.New("invalid metric schema")
 	}
 	paths, err := o.eligiblePaths(m, target, candidates)

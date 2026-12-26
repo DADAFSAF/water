@@ -105,3 +105,21 @@ func TestEvolutionSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclaredIntermediateStates(t *testing.T) {
+	token := strings.Repeat("x", 32)
+	raw, err := os.ReadFile("../../testdata/lifecycle/evolution.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(string(raw), `"from":"B","to":"A"`, `"from":"C","to":"B"`, 1)
+	body = strings.Replace(body, `"from":"A","to":"B"`, `"from":"A","to":"C"`, 1)
+	runEvolution(t, body, token, 422)
+	body = strings.Replace(body, "target: B", `target: B\nstates: [A, C, B]`, 1)
+	var got task.Result
+	if err = json.Unmarshal([]byte(runEvolution(t, body, token, 200)), &got); err != nil || got.Final != "B" || len(got.Applied) != 2 || got.IntervalStates == nil || got.IntervalStates.Start != "A" || got.IntervalStates.Target != "B" {
+		t.Fatal(err, got)
+	}
+	noAxis := strings.Replace(body, `\naxis: phase\nstart: A\ntarget: B\nstates: [A, C, B]`, "", 1)
+	runEvolution(t, noAxis, token, 422)
+}

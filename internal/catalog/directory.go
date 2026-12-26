@@ -3,6 +3,8 @@ package catalog
 import (
 	"errors"
 	"time"
+
+	"github.com/DADAFSAF/water/internal/core/semantic"
 )
 
 // ErrDirectoryNotFound covers absent records and records outside the requested project.
@@ -24,8 +26,13 @@ type Module struct {
 	Period
 }
 
+// ErrEndpointType indicates an unavailable type version or mismatched attributes.
+var ErrEndpointType = errors.New("invalid endpoint type publication or attributes")
+
 // Endpoint describes an observed interface. Its method and path are descriptive metadata.
 type Endpoint struct {
+	TypePublication                 string
+	Attributes                      semantic.Attributes
 	ID, ModuleID                    int64
 	Name, Description, Method, Path string
 	Period

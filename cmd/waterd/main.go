@@ -49,19 +49,15 @@ func serve() error {
 			log.Print("database close failed")
 		}
 	}()
-	db.SetMaxOpenConns(8)
+	db.SetMaxOpenConns(catalogConnections)
 	addr := os.Getenv("WATER_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:8096"
 	}
-	ready := func(ctx context.Context) error {
-		_, err := db.ExecContext(ctx, "SELECT v.body,p.scope_ref,p.id FROM publications p JOIN definition_versions v ON p.version_id=v.id LIMIT 0")
-		return err
-	}
-	return serveConfigured(db, dsn, addr, directory, clients, ready)
+	return serveConfigured(db, dsn, addr, directory, clients)
 }
 
-func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory, clients []transport.Client, ready func(context.Context) error) error {
+func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory, clients []transport.Client) error {
 	history, closeSource, err := openHistory(dsn, clients)
 	if err != nil {
 		return err
@@ -87,9 +83,16 @@ func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory
 	defer runs.Close()
 	directory.Store = store
 	directory.Bindings = store
+	checkDirectory := directory.ProjectExists != nil && slices.ContainsFunc(clients, func(c transport.Client) bool {
+		return c.Directory
+	})
+	ready, drain := boundedReadiness(catalogConnections, func(ctx context.Context) error {
+		return store.CheckReadiness(ctx, checkDirectory)
+	})
+	defer drain()
 	server := http.Server{Addr: addr, Handler: directory.Routes(store, ready, clients, yi.ApplyContext, history, runs),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: budget.Write, IdleTimeout: 30 * time.Second}
-	return server.ListenAndServe()
+	return serveHTTP(&server)
 }
 
 func configureClients(scope, token string) ([]transport.Client, transport.Directory, error) {

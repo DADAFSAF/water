@@ -25,6 +25,7 @@ psql -X -h 127.0.0.1 -p 5432 -U postgres -d postgres -f sql/bootstrap-water.sql
 | 007 | audit_events | 操作审计 |
 | 008 | modules | 项目下的模块及有效期 |
 | 009 | endpoints | 模块下的接口及有效期 |
+| 010 | endpoints | 可选类型发布引用与属性组。升级保留旧记录，未绑定时两列为空 |
 
 另有 `water_migrations` 记录文件名和 SHA-256。当前共 10 张表、9 条迁移记录。核对脚本检查表、两条自增序列和当前发布唯一索引是否存在，并列出迁移记录。服务配置和运行账号见[项目说明](../README.md#postgresql-初始化与外部调用)。
 
@@ -36,9 +37,14 @@ Git 中的 SQL 可以重建结构。要恢复原项目的定义、绑定、发�
 
 ```powershell
 $archive = "D:/backups/water-$(Get-Date -Format yyyyMMdd-HHmmss).dump"
-pg_dump -h 127.0.0.1 -p 5432 -U postgres -Fc -d water -f $archive
-if ($LASTEXITCODE) { throw 'backup failed' }
+if (Test-Path -LiteralPath $archive) { throw 'choose a new backup path' }
+$partial = "$archive.$([guid]::NewGuid().ToString('N')).partial"
+pg_dump -h 127.0.0.1 -p 5432 -U postgres -Fc --lock-wait-timeout=50s -d water -f $partial
+if ($LASTEXITCODE) { throw 'backup failed, do not restore the partial file' }
+[System.IO.File]::Move($partial, $archive)
 ```
+
+示例给备份取锁预留 50 秒，可按现场维护窗口调整。超时或中断后保留临时文件供排查，重试使用新路径。只用完整备份做试恢复。
 
 恢复时将 `$archive` 指向已保存的备份。先在目标实例准备原有角色和必要的扩展。完整备份自带表结构，目标库应为空。恢复完成后再按需应用新迁移。
 
@@ -48,13 +54,16 @@ if ($LASTEXITCODE) { throw 'use a new restore database' }
 pg_restore -h 127.0.0.1 -p 5432 -U postgres --single-transaction --exit-on-error -d water_restore $archive
 if ($LASTEXITCODE) { throw 'restore failed' }
 psql -X -h 127.0.0.1 -p 5432 -U postgres -v ON_ERROR_STOP=1 -d water_restore -f sql/schema.sql -f sql/verify.sql
+if ($LASTEXITCODE) { throw 'verification failed, do not switch WATER_DSN' }
 ```
 
-核对当前发布、模块与接口编号、应用账号和来源连接，再切换 `WATER_DSN`。外部业务库、ES、证据文件、服务凭据和集群角色需要单独备份或配置。
+在新库开放写入前执行 `verify.sql`，校验账号需要表和两条序列的读取权限。脚本只读核对迁移 010 的接口属性约束表达式及验证状态、接口指向模块和类型发布的外键、当前发布唯一索引的键与条件，以及模块和接口的自增列。表达式按迁移生成的 PostgreSQL 形式匹配，若手工改写过等价条件，须在切换前核对差异。序列须按步长 1 递增、不循环，下一编号须高于表内最大编号且未耗尽。允许跳号。脚本不会取号或重置序列。并发写入期间不能据此判断切换是否安全。
+
+核对当前发布、模块与接口编号及两条序列、审计事件、显式留存记录和证据引用。再用应用账号验证来源连接、历史发布和绑定，核对同一截止的结果后才切换 `WATER_DSN`。任何一步失败都保留原库，核对角色、归档和迁移后使用新空库重试。离线演练见[第八批](../doc/knowledge/业务语义与分析平台设计.md#offline-handover-review)。外部业务库、ES、证据文件、服务凭据和集群角色需要单独备份或配置。
 
 ## Git 维护
 
-表结构以 [migrations](../migrations/) 为准。保持已有文件名、内容和 LF 换行。增加迁移时按序追加，例如 `010_*.sql`，确保 SQL 能在事务和 PL/pgSQL 块中执行。新增或改名的表同步调整 `verify.sql` 与验收清单。
+表结构以 [migrations](../migrations/) 为准。保持已有文件名、内容和 LF 换行。增加迁移时按序追加，例如 `011_*.sql`，确保 SQL 能在事务和 PL/pgSQL 块中执行。新增或改名的表同步调整 `verify.sql` 与验收清单。
 
 ```powershell
 go run ./scripts/schema

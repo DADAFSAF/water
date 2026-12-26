@@ -76,3 +76,72 @@ func TestCancelledReadDoesNotRequestNextPage(t *testing.T) {
 		t.Fatal(calls, err)
 	}
 }
+
+func TestObservationProgressDrift(t *testing.T) {
+	complete := true
+	at, observed := int64(9), int64(5)
+	page := source.Page{ObjectID: "A", Existence: "present", Snapshot: "S", SnapshotAsOf: &at, ObservedMax: &observed, Coverage: source.Coverage{Complete: &complete}, Next: "next"}
+	for _, key := range []string{"at", "max", "missing", "same"} {
+		reader := pageReader(func(_ context.Context, q source.Query) (source.Page, error) {
+			p := page
+			if q.Cursor != "" {
+				p.Next = ""
+				changed := int64(6)
+				switch key {
+				case "at":
+					p.SnapshotAsOf = &changed
+				case "max":
+					p.ObservedMax = &changed
+				case "missing":
+					p.ObservedMax = nil
+				case "same":
+					other := observed
+					p.ObservedMax = &other
+				}
+			}
+			return p, nil
+		})
+		pages, err := ReadObservationPages(t.Context(), reader, source.Query{AsOfUS: at}, 3)
+		if key == "same" {
+			if err != nil || pages.Count != 2 {
+				t.Fatal(key, pages, err)
+			}
+		} else if !errors.Is(err, ErrObservationPageDrift) || pages.Count != 1 || pages.Page.Next != "next" {
+			t.Fatal(key, pages, err)
+		}
+	}
+}
+
+func TestElapsedCoverageAcrossPages(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name          string
+		first, second source.Coverage
+		ok            bool
+	}{
+		{"empty then omitted", source.Coverage{Complete: &yes, MissingPartitions: []string{}}, source.Coverage{Complete: &yes}, true},
+		{"omitted then empty", source.Coverage{Complete: &yes}, source.Coverage{Complete: &yes, MissingPartitions: []string{}}, true},
+		{"zero watermark then omitted", source.Coverage{Complete: &yes, WatermarkUS: new(int64)}, source.Coverage{Complete: &yes}, false},
+		{"changed reason", source.Coverage{Complete: &yes}, source.Coverage{Complete: &yes, Reason: "different"}, false},
+		{"lost partition", source.Coverage{Complete: &yes}, source.Coverage{Complete: &no, Reason: "partial", MissingPartitions: []string{"p"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := pageReader(func(_ context.Context, q source.Query) (source.Page, error) {
+				p := source.Page{Snapshot: "S", Coverage: tc.first, Next: "next"}
+				if q.Cursor != "" {
+					p.Coverage = tc.second
+					p.Next = ""
+				}
+				return p, nil
+			})
+			got, err := ReadObservationPages(t.Context(), reader, source.Query{}, 3)
+			if tc.ok {
+				if err != nil || got.Count != 2 || got.Page.Next != "" {
+					t.Fatal(got, err)
+				}
+			} else if !errors.Is(err, ErrObservationPageDrift) || got.Count != 1 || got.Page.Next != "next" {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}

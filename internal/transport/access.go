@@ -3,9 +3,12 @@ package transport
 import (
 	"crypto/sha256"
 	"encoding/json"
+
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 )
 
 // Client binds a service credential to a publication scope and allowed operations.
@@ -25,9 +28,7 @@ func Clients(raw, scope, token string) ([]Client, error) {
 		return validate([]Client{{Name: "default", Token: token, Scope: scope, Queries: true, Timeline: true}})
 	}
 	var clients []Client
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if scope != "" || token != "" || !json.Valid([]byte(raw)) || dec.Decode(&clients) != nil || len(clients) == 0 {
+	if scope != "" || token != "" || !jsoncheck.Decode([]byte(raw), &clients, jsoncheck.NonNull) || len(clients) == 0 {
 		return nil, errors.New("invalid WATER_CLIENTS or mixed credential modes")
 	}
 	return validate(clients)
@@ -75,7 +76,7 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 			strings.HasPrefix(r.Pattern, "PATCH /v1/projects/") {
 			allowed = c.Directory && c.Scope == r.PathValue("project")
 		}
-		if r.Pattern == publishedMembersPattern || r.Pattern == snapshotPattern || r.Pattern == boundObservationsPattern || r.Pattern == elapsedPattern || r.Pattern == currentElapsedPattern || r.Pattern == elapsedPublicationsPattern || r.Pattern == boundCountPattern || r.Pattern == currentCountPattern || r.Pattern == trendPattern || r.Pattern == currentCountDetailsPattern || r.Pattern == currentObservationsPattern || r.Pattern == readTemplatePattern {
+		if r.Pattern == analysisPattern || r.Pattern == publishedMembersPattern || r.Pattern == snapshotPattern || r.Pattern == boundObservationsPattern || r.Pattern == elapsedPattern || r.Pattern == currentElapsedPattern || r.Pattern == elapsedPublicationsPattern || r.Pattern == boundCountPattern || r.Pattern == currentCountPattern || r.Pattern == trendPattern || r.Pattern == currentCountDetailsPattern || r.Pattern == currentObservationsPattern || r.Pattern == readTemplatePattern {
 			allowed = c.Queries && c.Scope == r.PathValue("project")
 		}
 		if r.Pattern == elapsedPreviewPattern {
@@ -85,6 +86,9 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 			fail(w, r, "forbidden", http.StatusForbidden)
 			return
 		}
+		if r.Pattern == analysisPattern && c.Timeline {
+			r.SetPathValue("timeline_grant", "yes")
+		}
 		r.SetPathValue("scope", c.Scope)
 		r.SetPathValue("client", c.Name)
 		next(w, r)
@@ -92,14 +96,18 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func fail(w http.ResponseWriter, r *http.Request, message string, status int) {
+	code := strings.ToLower(strings.ReplaceAll(http.StatusText(status), " ", "_"))
+	respondFailure(w, r, status, code, message, message)
+}
+
+func respondFailure(w http.ResponseWriter, r *http.Request, status int, code, message, plain string) {
 	w.Header().Add("Vary", "Accept")
 	if r.Header.Get("Accept") != "application/json" {
-		http.Error(w, message, status)
+		http.Error(w, plain, status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	code := strings.ToLower(strings.ReplaceAll(http.StatusText(status), " ", "_"))
 	if err := json.NewEncoder(w).Encode(map[string]any{"code": code, "message": message, "status": status}); err != nil {
 		return
 	}

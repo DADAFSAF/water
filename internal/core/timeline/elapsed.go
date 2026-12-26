@@ -14,8 +14,17 @@ func (h History) Elapsed(index int) (time.Duration, bool) {
 	}
 	r := h.Rounds[index]
 	c := h.Coverage
-	if r.Start.IsZero() || r.End.IsZero() || c.Available.IsZero() || c.Available.After(h.At) || r.End.After(h.At) || !temporal.Covers(c.Start, c.End, r.Start, r.End) {
+	cutoff := h.At
+	if h.AsOfUS != nil {
+		cutoff = time.UnixMicro(*h.AsOfUS)
+	}
+	if r.Start.IsZero() || r.End.IsZero() || c.Available.IsZero() || c.Available.After(cutoff) || r.End.After(h.At) || !temporal.Covers(c.Start, c.End, r.Start, r.End) {
 		return 0, false
 	}
-	return r.End.Sub(r.Start), true
+	elapsed := r.End.Sub(r.Start)
+	// Time.Sub saturates when the interval exceeds time.Duration.
+	if !r.Start.Add(elapsed).Equal(r.End) {
+		return 0, false
+	}
+	return elapsed, true
 }

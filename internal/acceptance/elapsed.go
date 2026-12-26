@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/DADAFSAF/water/internal/budget"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 )
 
 const maxResponse = 8 << 20
@@ -77,7 +78,7 @@ func ReadElapsedPlan(input io.Reader) (ElapsedPlan, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&plan) != nil || dec.Decode(new(any)) != io.EOF || len(plan.Cases) == 0 || len(plan.Cases) > 32 {
+	if !jsoncheck.Unambiguous(data) || dec.Decode(&plan) != nil || dec.Decode(new(any)) != io.EOF || len(plan.Cases) == 0 || len(plan.Cases) > 32 {
 		return plan, errors.New("invalid elapsed acceptance manifest")
 	}
 	seen := make(map[string]bool)
@@ -92,7 +93,7 @@ func ReadElapsedPlan(input io.Reader) (ElapsedPlan, error) {
 
 func (c ElapsedCase) valid() bool {
 	q := c.Query
-	if (c.Unit != "" && displayScale[c.Unit] == 0) || !projectID.MatchString(c.Name) || strings.TrimSpace(q.Object) == "" || len(q.Object) > 512 ||
+	if (c.Unit != "" && displayScale[c.Unit] == 0) || !projectID.MatchString(c.Name) || q.Object == "" || strings.TrimSpace(q.Object) != q.Object || len(q.Object) > 512 ||
 		q.Start == nil || q.End == nil || q.AsOf == nil || *q.Start >= *q.End ||
 		!c.Start.valid(q) || !c.End.valid(q) || c.Start.Dataset == c.End.Dataset {
 		return false
@@ -191,8 +192,22 @@ func (v *ElapsedVerifier) read(ctx context.Context, q ElapsedQuery) (elapsedResp
 		return result, fmt.Errorf("unexpected Water HTTP status %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(data) > maxResponse || json.Unmarshal(data, &result) != nil {
+	if err != nil || len(data) > maxResponse || !jsoncheck.Check(data, validEvidenceNull) || json.Unmarshal(data, &result) != nil {
 		return result, errors.New("invalid Water response")
 	}
 	return result, nil
+}
+
+// The verifier must not interpret an unknown withdrawal as a live record.
+func validEvidenceNull(path []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+	switch path[len(path)-1] {
+	case "[]":
+		return len(path) < 2 || path[len(path)-2] != "MISSING_PARTITIONS"
+	case "RETRACTED", "MISSING_PARTITIONS", "SNAPSHOT_AS_OF_US", "OBSERVED_MAX_AVAILABLE_US", "WATERMARK_US", "NEXT_CURSOR", "SNAPSHOT_REF":
+		return false
+	}
+	return true
 }

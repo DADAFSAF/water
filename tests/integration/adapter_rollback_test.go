@@ -62,7 +62,7 @@ func TestAdapterRollback(t *testing.T) {
 	withCatalog(t, func(t *testing.T, db *sql.DB, store postgres.Store) {
 		es := httptest.NewServer(http.HandlerFunc(searchAttemptLog(t, new(atomic.Bool))))
 		defer es.Close()
-		search, err := elasticsearch.NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%q,"index":"attempts"}]`, es.URL))
+		search, err := elasticsearch.NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%q,"live_paging":true,"index":"attempts"}]`, es.URL))
 		requireDirectorySQL(t, err)
 		pg := templateFixture(t, db)
 		d := transport.Directory{CountSources: pg, SearchSources: search, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
@@ -100,7 +100,7 @@ func TestAdapterRollback(t *testing.T) {
 			check(second, "[[second] [first]]")
 		}
 		changed := d
-		changed.SearchSources, err = elasticsearch.NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%q,"index":"attempts","project_field":"service.name"}]`, es.URL))
+		changed.SearchSources, err = elasticsearch.NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"attempts","version":"v1","url":%q,"live_paging":true,"index":"attempts","project_field":"service.name"}]`, es.URL))
 		requireDirectorySQL(t, err)
 		rejected := adapterHTTP(changed, store).call(t, adapterToken, "POST", root+"/rollback", body, 422)
 		if rejected["message"] != catalog.ErrProjectMapping.Error() {

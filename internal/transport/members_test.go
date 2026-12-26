@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/DADAFSAF/water/internal/core/model"
 )
 
 func memberFixture(t *testing.T) memberRequest {
@@ -177,6 +179,8 @@ func TestMemberRelationWireFields(t *testing.T) {
 		fields string
 		status int
 	}{
+		{`"member_key":null`, 400},
+		{`"group_key":null`, 400},
 		{`"until_us":null`, 400},
 		{`"retracted":null`, 400},
 		{`"retracted":false`, 200},
@@ -194,6 +198,65 @@ func TestMemberRelationWireFields(t *testing.T) {
 		handler(w, req)
 		if w.Code != tc.status {
 			t.Errorf("%s: got %d want %d", tc.fields, w.Code, tc.status)
+		}
+	}
+}
+
+func TestCompositeCallerMembers(t *testing.T) {
+	q := memberFixture(t)
+	original := memberCall(t, q, "ok", 200)
+	q.MemberKeys = []string{"site", "id"}
+	key := func(id string) []model.KeyPart {
+		return []model.KeyPart{{Name: "site", Value: "east"}, {Name: "id", Value: id}}
+	}
+	for i, l := range q.Links {
+		q.Links[i].MemberKey = key(l.Member)
+		q.Links[i].Member = ""
+	}
+	for i, s := range q.Samples {
+		q.Samples[i].MemberKey = key(s.Member)
+		q.Samples[i].Member = ""
+	}
+	got := memberCall(t, q, "ok", 200)
+	if !reflect.DeepEqual(got.Total, original.Total) || len(got.Links) == 0 || len(got.Links[0].MemberKey) != 2 {
+		t.Fatal(got)
+	}
+	q.Samples[0].Member = "A"
+	memberCall(t, q, "ok", 422)
+	q.Samples[0].Member = ""
+	q.Links[0].MemberKey[0].Name = "id"
+	memberCall(t, q, "ok", 422)
+}
+
+func TestMemberVisibilityBeforePayload(t *testing.T) {
+	q := memberFixture(t)
+	want := memberCall(t, q, "ok", 200)
+	later := *q.Cutoff + 1
+	l, s := q.Links[0], q.Samples[0]
+	l.Available, l.Revision = &later, 0
+	s.Available, s.Unit = &later, ""
+	q.Links = append(q.Links, l)
+	q.Samples = append(q.Samples, s)
+	if got := memberCall(t, q, "ok", 200); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	q.Cutoff = &later
+	memberCall(t, q, "ok", 422)
+	q.Links = q.Links[:len(q.Links)-1]
+	memberCall(t, q, "ok", 422)
+}
+
+func TestObjectKeySpelling(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"01", true}, {"a|b", true}, {"a b", true}, {"", false}, {" ", false}, {" a", false}, {"a ", false},
+	} {
+		key := []model.KeyPart{{Name: "site", Value: "east"}, {Name: "id", Value: tc.value}}
+		snapshot := snapshotRequest{Object: tc.value}
+		if memberIdentity(tc.value, nil, nil) != tc.valid || memberIdentity("", key, []string{"site", "id"}) != tc.valid || snapshot.valid() != tc.valid {
+			t.Fatalf("inconsistent identity handling for %q", tc.value)
 		}
 	}
 }

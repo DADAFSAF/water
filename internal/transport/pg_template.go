@@ -64,7 +64,7 @@ func (d Directory) generateTemplate(w http.ResponseWriter, r *http.Request) {
 		Fields  []string               `json:"fields"`
 		Filters queryOption[[]string]  `json:"filters"`
 	}
-	if !decode(w, r, &input) {
+	if !decodeNonNull(w, r, &input) {
 		fail(w, r, "invalid template request", 400)
 		return
 	}
@@ -80,7 +80,7 @@ func (d Directory) previewTemplate(w http.ResponseWriter, r *http.Request) {
 		Binding catalog.DatasetBinding `json:"binding"`
 		templateValues
 	}
-	if !decode(w, r, &input) || !input.valid() || input.Page != 1 || input.Size > 20 {
+	if !decodeNonNull(w, r, &input) || !input.valid() || input.Page != 1 || input.Size > 20 {
 		fail(w, r, "preview requires page 1 and at most 20 rows", 400)
 		return
 	}
@@ -96,7 +96,7 @@ func (d Directory) readTemplate(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	var input templateValues
 	target := targetFor(r)
-	if !target.valid() || !draftCode.MatchString(r.PathValue("dataset")) || !decode(w, r, &input) || !input.valid() {
+	if !target.valid() || !catalog.ValidDataset(r.PathValue("dataset")) || !decodeNonNull(w, r, &input) || !input.valid() {
 		fail(w, r, "invalid template query", 400)
 		return
 	}

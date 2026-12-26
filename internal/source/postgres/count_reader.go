@@ -3,13 +3,12 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/DADAFSAF/water/internal/catalog"
+	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
 )
 
@@ -40,9 +39,7 @@ type CountRegistry struct {
 // NewCountRegistry validates registered views on a separate source connection.
 func NewCountRegistry(db *sql.DB, raw string) (*CountRegistry, error) {
 	var items []countResource
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if db == nil || !json.Valid([]byte(raw)) || dec.Decode(&items) != nil || len(items) == 0 {
+	if db == nil || !jsoncheck.Decode([]byte(raw), &items, jsoncheck.NonNull) || len(items) == 0 {
 		return nil, errors.New("invalid PostgreSQL aggregate registry")
 	}
 	registry := &CountRegistry{db: db, resources: make(map[countKey]countResource, len(items))}
@@ -54,7 +51,7 @@ func NewCountRegistry(db *sql.DB, raw string) (*CountRegistry, error) {
 		}
 		owners[physical] = item
 		key := countKey{item.Scope, item.Source, item.Resource, item.Version}
-		if key.scope == "" || key.source == "" || key.resource == "" || key.version == "" ||
+		if !catalog.ValidRegistration(key.scope, key.source, key.resource, key.version) ||
 			!identifier.MatchString(item.Schema) || !identifier.MatchString(item.Relation) || (item.Progress != "" && !identifier.MatchString(item.Progress)) {
 			return nil, errors.New("invalid PostgreSQL aggregate resource")
 		}
@@ -85,7 +82,11 @@ type countReader struct {
 
 // Resolve selects a registered view and the published scope/time columns.
 func (r *CountRegistry) Resolve(project string, b catalog.DatasetBinding) (source.AggregateReader, error) {
-	view, ok := r.resources[countKey{project, b.Source, b.Resource, b.Version}]
+	// Direct count readers predate the dataset/adapter envelope.
+	if b.Adapter != "" && (b.Adapter != "postgres" || b.Validate() != nil) {
+		return nil, catalog.ErrInvalidBinding
+	}
+	view, ok := r.resource(project, b)
 	if !ok {
 		return nil, ErrAggregateUnconfigured
 	}
@@ -105,7 +106,7 @@ func (r *CountRegistry) Resolve(project string, b catalog.DatasetBinding) (sourc
 			return nil, catalog.ErrInvalidBinding
 		}
 	}
-	if !reader.validMeasures() || (!view.Dedicated && !identifier.MatchString(reader.scope)) || !identifier.MatchString(reader.occurred) || !identifier.MatchString(reader.available) {
+	if !b.ValidOutcomeMapping() || !reader.validMeasures() || (!view.Dedicated && !identifier.MatchString(reader.scope)) || !identifier.MatchString(reader.occurred) || !identifier.MatchString(reader.available) {
 		return nil, catalog.ErrInvalidBinding
 	}
 	return reader, nil
@@ -196,4 +197,12 @@ func (r countReader) outcomePredicate(value string) string {
 	default:
 		return ""
 	}
+}
+
+func (r *CountRegistry) resource(scope string, b catalog.DatasetBinding) (countResource, bool) {
+	if r == nil {
+		return countResource{}, false
+	}
+	v, ok := r.resources[countKey{scope, b.Source, b.Resource, b.Version}]
+	return v, ok
 }

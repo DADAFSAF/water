@@ -7,11 +7,12 @@ import (
 )
 
 // TimedSample carries the original subject and the timestamps reported by the source.
+// An omitted or null role timestamp is missing. A pointer to zero denotes the Unix epoch.
 // AvailableUS is nil when the time at which the sample became known is missing.
 type TimedSample struct {
 	Thing       model.Thing
 	AvailableUS *int64
-	TimesUS     map[string]int64
+	TimesUS     map[string]*int64
 }
 
 // TimeSelection records the chosen role and positions in the input sample.
@@ -41,12 +42,12 @@ func SelectTime(roles semantic.TimeRoles, request string, window temporal.Window
 			result.NotYetVisible++
 			continue
 		}
-		at, ok := row.TimesUS[role]
-		if !ok {
+		at := row.TimesUS[role]
+		if at == nil {
 			result.MissingRoleTime++
 			continue
 		}
-		if window.Contains(at) {
+		if window.Contains(*at) {
 			result.Positions = append(result.Positions, i)
 		}
 	}

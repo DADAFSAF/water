@@ -24,8 +24,25 @@ try {
     } finally {
         $listener.Stop()
     }
-    pg_ctl -D $data -l (Join-Path $root 'server.log') -o "-h 127.0.0.1 -p $port" -w start
-    if ($LASTEXITCODE) {
+    $log = Join-Path $root 'server.log'
+    if ($env:OS -eq 'Windows_NT') {
+        # Keep postgres from inheriting a redirected PowerShell pipeline.
+        # Wait for pg_ctl only, not its long-running child.
+        $arguments = @('-D', ('"{0}"' -f $data), '-l', ('"{0}"' -f $log),
+            '-o', ('"-h 127.0.0.1 -p {0}"' -f $port), '-w', 'start')
+        $pgCtl = Get-Command pg_ctl.exe -CommandType Application | Select-Object -First 1
+        $control = Start-Process -FilePath $pgCtl.Source -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        try {
+            $control.WaitForExit()
+            $startCode = $control.ExitCode
+        } finally {
+            $control.Dispose()
+        }
+    } else {
+        pg_ctl -D $data -l $log -o "-h 127.0.0.1 -p $port" -w start
+        $startCode = $LASTEXITCODE
+    }
+    if ($startCode) {
         Get-Content -LiteralPath (Join-Path $root 'server.log') -Tail 10 -ErrorAction SilentlyContinue
         throw "temporary PostgreSQL start failed on loopback port $port"
     }
@@ -51,7 +68,7 @@ try {
     } elseif ($ElasticSmoke) {
         go test '-tags=integration,elastic_smoke' -count=1 -v -run '^TestLiveElasticsearch$' ./tests/integration/...
     } elseif ($ConsoleSmoke) {
-        go test '-tags=integration,console_smoke' -count=1 -timeout=5m -v -run '^TestConsole(Configuration|Parity)Smoke$' ./tests/integration/...
+        go test '-tags=integration,console_smoke' -count=1 -timeout=5m -v -run '^TestConsole(Configuration|Parity|Gateway|Environment)Smoke$' ./tests/integration/...
     } elseif ($Rolling -or $RollingBurst) {
         $testName = if ($RollingBurst) { '^TestListingRollingBurst$' } else { '^TestListingRolling$' }
         go test '-tags=integration,rolling' -count=1 -timeout=12m -v -run $testName ./tests/integration/...

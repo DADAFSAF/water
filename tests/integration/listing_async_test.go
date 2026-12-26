@@ -170,28 +170,29 @@ func (f listingSource) cancelBlockedSource(t *testing.T, s listingServer) {
 	s.waitRun(t, id, task.Running)
 	// Wait for actual SQL contention before cancelling and verify that the
 	// blocked read leaves the server while the exclusive lock is still held.
-	wait := func(want bool) {
-		t.Helper()
-		until := time.Now().Add(4 * time.Second)
-		for time.Now().Before(until) {
-			var blocked bool
-			err := tx.QueryRowContext(t.Context(), `select exists(select 1 from pg_locks where relation='listing_log'::regclass and not granted)`).Scan(&blocked)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if blocked == want {
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		t.Fatalf("unexpected lock waiter, want blocked=%v", want)
-	}
-	wait(true)
+	waitListingLock(t, tx, true)
 	for range 2 {
 		got := s.readRun(t, id, true, 200)
 		if got.State != task.Cancelled || got.Result != nil {
 			t.Fatal("cancellation failed")
 		}
 	}
-	wait(false)
+	waitListingLock(t, tx, false)
+}
+
+func waitListingLock(t *testing.T, tx *sql.Tx, want bool) {
+	t.Helper()
+	until := time.Now().Add(4 * time.Second)
+	for time.Now().Before(until) {
+		var blocked bool
+		err := tx.QueryRowContext(t.Context(), `select exists(select 1 from pg_locks where relation='listing_log'::regclass and not granted)`).Scan(&blocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("unexpected lock waiter, want blocked=%v", want)
 }

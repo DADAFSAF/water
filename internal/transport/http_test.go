@@ -50,3 +50,27 @@ func TestTimeline(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestTimelineIndependentCutoff(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/lifecycle/request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(missing{t}, nil, "fixed", "secret")
+	for _, tc := range []struct {
+		cut    string
+		status int
+		end    bool
+	}{
+		{"1767263400000000", 200, false}, {"1767263460000000", 200, true}, {"0", 200, false}, {"null", 400, false},
+	} {
+		body := strings.Replace(string(data), "{", `{"as_of_us":`+tc.cut+",", 1)
+		req := httptest.NewRequest("POST", "/v1/timeline", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.status || strings.Contains(w.Body.String(), `"End":"2026-01-01T10:30:00Z"`) != tc.end {
+			t.Fatal(tc, w.Body.String())
+		}
+	}
+}

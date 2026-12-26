@@ -22,7 +22,7 @@ func TestStatisticsCommands(t *testing.T) {
 		{"published-count P v requests", published, "{" + filters + "}"},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
-			const result = `{"publication_id":"v","dataset":"requests"}`
+			result := commandSample("query --mode " + tc.args)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				data, err := io.ReadAll(r.Body)
 				if err != nil || r.Method != "POST" || r.URL.RequestURI() != tc.path || string(data) != tc.body || r.Header.Get("Content-Type") != "application/json" {
