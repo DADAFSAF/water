@@ -180,7 +180,7 @@ func verifyPeriodRestart(t *testing.T, store postgres.Store, path string, body, 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/infra/api/project-registrations/demo":
-			_, _ = w.Write([]byte(`{"project_id":"demo"}`))
+			_, _ = w.Write([]byte(`{"project_id":"demo","category_codes":[]}`))
 		case "/read":
 			periodResponse(w, r)
 		default:

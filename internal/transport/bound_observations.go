@@ -72,27 +72,15 @@ func (p observationPageRequest) query() source.Query {
 type observationBinding struct{ ID, Digest, Dataset, Service, Contract string }
 
 func (d Directory) resolveObservation(ctx context.Context, project, pub, dataset string) (source.ObservationReader, observationBinding, error) {
-	binding, err := d.Bindings.ReadHTTPBinding(ctx, project, pub, dataset)
-	if ctx.Err() == nil && errors.Is(err, source.ErrObservationUnsupported) {
-		return d.resolveSearch(ctx, project, pub, dataset)
-	}
+	b, err := d.publishedSource(ctx, project, pub, dataset)
 	if err != nil {
 		return nil, observationBinding{}, err
 	}
-	reader, err := d.ObservationSources.Resolve(project, binding.HTTPBinding)
-	return reader, observationBinding{binding.ID, binding.Digest, binding.Dataset, binding.Service, binding.Contract}, err
-}
-
-func (d Directory) resolveSearch(ctx context.Context, project, pub, dataset string) (source.ObservationReader, observationBinding, error) {
-	binding, err := d.Bindings.ReadDatasetBinding(ctx, project, pub, dataset)
-	if err != nil {
+	if err := d.sourceGate(ctx, project, b.SourceBinding); err != nil {
 		return nil, observationBinding{}, err
 	}
-	if binding.Adapter != "elasticsearch" {
-		return nil, observationBinding{}, source.ErrObservationUnsupported
-	}
-	reader, err := d.SearchSources.Resolve(project, binding.DatasetBinding)
-	return reader, observationBinding{binding.ID, binding.Digest, binding.Dataset, binding.Source, binding.Version}, err
+	reader, err := d.Sources.Observation(project, b.SourceBinding)
+	return reader, observationBinding{b.ID, b.Digest, b.Dataset, b.SourceRef, b.Version}, err
 }
 
 func (d Directory) readBoundObservations(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +133,7 @@ func (d Directory) readObservationPage(ctx context.Context, w http.ResponseWrite
 	case errors.Is(err, source.ErrInvalidCursor):
 		w.Header().Set("Water-Cursor-Action", "restart-query")
 		fail(w, r, "invalid observation cursor", 400)
-	case writeDrift(w, r, err, 502, "observations"):
+	case writeDrift(w, r, err, 502, "observations"), toolFailure(w, r, err):
 		return
 	case err != nil:
 		fail(w, r, "observation source failed", 502)
@@ -168,4 +156,21 @@ func (d Directory) readObservationPage(ctx context.Context, w http.ResponseWrite
 			Page     source.Page `json:"page"`
 		}{pub, window, binding.ID, binding.Digest, binding.Dataset, binding.Service, binding.Contract, page})
 	}
+}
+
+func (d Directory) publishedSource(ctx context.Context, project, pub, dataset string) (catalog.PublishedSourceBinding, error) {
+	if err := ctx.Err(); err != nil {
+		return catalog.PublishedSourceBinding{}, err
+	}
+	b, err := d.Bindings.ReadSourceBinding(ctx, project, pub, dataset)
+	if err != nil {
+		return catalog.PublishedSourceBinding{}, err
+	}
+	if ctx.Err() != nil {
+		return catalog.PublishedSourceBinding{}, ctx.Err()
+	}
+	if b.Dataset != dataset {
+		return catalog.PublishedSourceBinding{}, catalog.ErrBindingIntegrity
+	}
+	return b, nil
 }

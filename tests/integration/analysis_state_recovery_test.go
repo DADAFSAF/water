@@ -27,7 +27,7 @@ func TestPublishedStateRecovery(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/infra/api/project-registrations/demo":
-				_, _ = w.Write([]byte(`{"project_id":"demo"}`))
+				_, _ = w.Write([]byte(`{"project_id":"demo","category_codes":[]}`))
 			case "/read":
 				if r.URL.Query().Get("dataset") != "second" {
 					src.ServeHTTP(w, r)

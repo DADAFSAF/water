@@ -60,6 +60,7 @@ func equalInt(a, b *int64) bool {
 }
 
 type evidenceRow struct {
+	RetractionUnknown bool `json:"retraction_unknown,omitempty"`
 	ExpectedRecord
 	Object    string `json:"object_id"`
 	Retracted bool   `json:"retracted"`

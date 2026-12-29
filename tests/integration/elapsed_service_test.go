@@ -121,7 +121,7 @@ func (m mallObservation) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/infra/api/project-registrations/demo" {
-		_, _ = fmt.Fprint(w, `{"project_id":"demo"}`)
+		_, _ = fmt.Fprint(w, `{"project_id":"demo","category_codes":[]}`)
 		return
 	}
 	q := r.URL.Query()
@@ -182,8 +182,9 @@ target: received`
 	second := switchWhileReading(t, s, gate, sample, publish, first)
 	binding[1]["contract"] = "unregistered"
 	draft["revision"] = 2
-	s.mallCall(t, draftPath, draft, 200)
-	s.mallCall(t, publish, map[string]any{"revision": 3, "expected_publication": second, "request_id": "invalid-contract"}, 422)
+	if got := s.mallCall(t, draftPath, draft, 422); got["code"] != "source_unconfigured" || got["dataset"] != "receipt" {
+		t.Fatal(got)
+	}
 	if got := s.mallCall(t, current, mallElapsedRequest(sample), 200); got["publication_id"] != second {
 		t.Fatal("incompatible draft replaced current publication")
 	}

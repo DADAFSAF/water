@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Water 观测与目录 API",
-    "version": "1.29.1"
+    "version": "1.35.0"
   },
   "servers": [
     {
@@ -51,6 +51,17 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "description": "按发布或回滚请求编号筛选已提交记录。重用编号可能匹配多次。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
             }
           }
         ],
@@ -237,6 +248,10 @@
                           "effective_from_us": {
                             "type": "integer",
                             "format": "int64"
+                          },
+                          "request_id": {
+                            "type": "string",
+                            "description": "仅按请求编号对账时返回"
                           }
                         },
                         "required": [
@@ -257,6 +272,26 @@
                   "required": [
                     "items"
                   ]
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -478,7 +513,30 @@
                       "type": "string"
                     },
                     "compatible": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "当前已核实可兼容。为 false 时查看 compatibility_issue，历史配置仍可查看。"
+                    },
+                    "compatibility_issue": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "field": {
+                          "type": "string"
+                        }
+                      }
                     },
                     "declaration": {
                       "type": "object",
@@ -512,6 +570,9 @@
                           },
                           "member_sum": {
                             "$ref": "#/components/schemas/MemberSumSpec"
+                          },
+                          "projection": {
+                            "$ref": "#/components/schemas/SourceProjection"
                           }
                         }
                       }
@@ -604,6 +665,26 @@
                     "declaration",
                     "http"
                   ]
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -804,6 +885,26 @@
                     "version_id",
                     "active_revision"
                   ]
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1201,6 +1302,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1949,6 +2070,440 @@
         "description": "按已发布来源读取对象快照。指定可知截止时同时提供现场时间。"
       }
     },
+    "/v1/projects/{project}/definitions/{code}/draft/observations/{dataset}": {
+      "post": {
+        "operationId": "previewDraftObservations",
+        "description": "按保存的草稿修订试读一页。只接受明确的对象和微秒时间窗口，发布不受影响。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dataset",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "object_id": {
+                    "type": "string"
+                  },
+                  "start_us": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "end_us": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "as_of_us": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "default": 20
+                  }
+                },
+                "required": [
+                  "revision",
+                  "object_id",
+                  "start_us",
+                  "end_us",
+                  "as_of_us"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "指定草稿修订的一页样本，不含发布凭据或续页游标",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "definition_id": {
+                      "type": "string"
+                    },
+                    "draft_revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "dataset": {
+                      "type": "string"
+                    },
+                    "source_ref": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "上游返回了下一页，和数据覆盖完整性独立。"
+                    },
+                    "page": {
+                      "type": "object",
+                      "properties": {
+                        "object_id": {
+                          "type": "string"
+                        },
+                        "existence": {
+                          "type": "string",
+                          "enum": [
+                            "present",
+                            "absent",
+                            "unknown"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string"
+                              },
+                              "record_id": {
+                                "type": "string"
+                              },
+                              "module_id": {
+                                "type": "string"
+                              },
+                              "endpoint_id": {
+                                "type": "string"
+                              },
+                              "endpoint_name": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "object_id": {
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "occurred_at_us": {
+                                "type": "integer",
+                                "format": "int64"
+                              },
+                              "available_at_us": {
+                                "type": "integer",
+                                "format": "int64"
+                              },
+                              "retracted": {
+                                "type": "boolean"
+                              },
+                              "retraction_unknown": {
+                                "type": "boolean",
+                                "description": "When true, retracted is a legacy placeholder, not evidence."
+                              },
+                              "source_module_id": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                ]
+                              },
+                              "source_endpoint_id": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "record_id",
+                              "object_id",
+                              "revision",
+                              "occurred_at_us",
+                              "available_at_us",
+                              "retracted"
+                            ]
+                          },
+                          "maxItems": 20
+                        },
+                        "coverage": {
+                          "type": "object",
+                          "properties": {
+                            "complete": {
+                              "type": "boolean"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "complete"
+                          ]
+                        },
+                        "snapshot_as_of_us": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "observed_max_available_us": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "snapshot_ref": {
+                          "type": "string",
+                          "maxLength": 512
+                        }
+                      },
+                      "required": [
+                        "object_id",
+                        "existence",
+                        "items",
+                        "coverage"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "definition_id",
+                    "draft_revision",
+                    "dataset",
+                    "source_ref",
+                    "version",
+                    "truncated",
+                    "page"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "对象、修订、窗口、页长或请求字段无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "凭据无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "缺少同项目的目录与查询权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "项目、草稿或数据集不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "草稿已修改，请重新读取后试算",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "绑定无效或不支持观测明细",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "来源读取失败或字段漂移",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "项目、目录或来源登记不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "读取超时",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects/{project}/definitions/{code}/draft/elapsed": {
       "post": {
         "operationId": "previewElapsedDraft",
@@ -2060,7 +2615,8 @@
                         "adapter": {
                           "type": "string",
                           "enum": [
-                            "postgres"
+                            "postgres",
+                            "mcp"
                           ]
                         },
                         "pages_read": {
@@ -2128,6 +2684,32 @@
                                   },
                                   "retracted": {
                                     "type": "boolean"
+                                  },
+                                  "retraction_unknown": {
+                                    "type": "boolean",
+                                    "description": "When true, retracted is a legacy placeholder, not evidence."
+                                  },
+                                  "source_module_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
+                                  },
+                                  "source_endpoint_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -2171,6 +2753,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "drift": {
+                          "$ref": "#/components/schemas/AnalysisFieldDrift"
                         }
                       },
                       "required": [
@@ -2189,7 +2774,8 @@
                         "adapter": {
                           "type": "string",
                           "enum": [
-                            "postgres"
+                            "postgres",
+                            "mcp"
                           ]
                         },
                         "pages_read": {
@@ -2257,6 +2843,32 @@
                                   },
                                   "retracted": {
                                     "type": "boolean"
+                                  },
+                                  "retraction_unknown": {
+                                    "type": "boolean",
+                                    "description": "When true, retracted is a legacy placeholder, not evidence."
+                                  },
+                                  "source_module_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
+                                  },
+                                  "source_endpoint_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -2300,6 +2912,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "drift": {
+                          "$ref": "#/components/schemas/AnalysisFieldDrift"
                         }
                       },
                       "required": [
@@ -2706,6 +3321,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2865,7 +3500,8 @@
                         "adapter": {
                           "type": "string",
                           "enum": [
-                            "postgres"
+                            "postgres",
+                            "mcp"
                           ]
                         },
                         "pages_read": {
@@ -2933,6 +3569,32 @@
                                   },
                                   "retracted": {
                                     "type": "boolean"
+                                  },
+                                  "retraction_unknown": {
+                                    "type": "boolean",
+                                    "description": "When true, retracted is a legacy placeholder, not evidence."
+                                  },
+                                  "source_module_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
+                                  },
+                                  "source_endpoint_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -2976,6 +3638,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "drift": {
+                          "$ref": "#/components/schemas/AnalysisFieldDrift"
                         }
                       },
                       "required": [
@@ -2994,7 +3659,8 @@
                         "adapter": {
                           "type": "string",
                           "enum": [
-                            "postgres"
+                            "postgres",
+                            "mcp"
                           ]
                         },
                         "pages_read": {
@@ -3062,6 +3728,32 @@
                                   },
                                   "retracted": {
                                     "type": "boolean"
+                                  },
+                                  "retraction_unknown": {
+                                    "type": "boolean",
+                                    "description": "When true, retracted is a legacy placeholder, not evidence."
+                                  },
+                                  "source_module_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
+                                  },
+                                  "source_endpoint_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -3105,6 +3797,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "drift": {
+                          "$ref": "#/components/schemas/AnalysisFieldDrift"
                         }
                       },
                       "required": [
@@ -3377,7 +4072,8 @@
                         "adapter": {
                           "type": "string",
                           "enum": [
-                            "postgres"
+                            "postgres",
+                            "mcp"
                           ]
                         },
                         "pages_read": {
@@ -3445,6 +4141,32 @@
                                   },
                                   "retracted": {
                                     "type": "boolean"
+                                  },
+                                  "retraction_unknown": {
+                                    "type": "boolean",
+                                    "description": "When true, retracted is a legacy placeholder, not evidence."
+                                  },
+                                  "source_module_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
+                                  },
+                                  "source_endpoint_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -3488,6 +4210,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "drift": {
+                          "$ref": "#/components/schemas/AnalysisFieldDrift"
                         }
                       },
                       "required": [
@@ -3506,7 +4231,8 @@
                         "adapter": {
                           "type": "string",
                           "enum": [
-                            "postgres"
+                            "postgres",
+                            "mcp"
                           ]
                         },
                         "pages_read": {
@@ -3574,6 +4300,32 @@
                                   },
                                   "retracted": {
                                     "type": "boolean"
+                                  },
+                                  "retraction_unknown": {
+                                    "type": "boolean",
+                                    "description": "When true, retracted is a legacy placeholder, not evidence."
+                                  },
+                                  "source_module_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
+                                  },
+                                  "source_endpoint_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "format": "int64"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -3617,6 +4369,9 @@
                         },
                         "reason": {
                           "type": "string"
+                        },
+                        "drift": {
+                          "$ref": "#/components/schemas/AnalysisFieldDrift"
                         }
                       },
                       "required": [
@@ -5436,6 +6191,32 @@
                               },
                               "retracted": {
                                 "type": "boolean"
+                              },
+                              "retraction_unknown": {
+                                "type": "boolean",
+                                "description": "When true, retracted is a legacy placeholder, not evidence."
+                              },
+                              "source_module_id": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                ]
+                              },
+                              "source_endpoint_id": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -6359,6 +7140,32 @@
                               },
                               "retracted": {
                                 "type": "boolean"
+                              },
+                              "retraction_unknown": {
+                                "type": "boolean",
+                                "description": "When true, retracted is a legacy placeholder, not evidence."
+                              },
+                              "source_module_id": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                ]
+                              },
+                              "source_endpoint_id": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "format": "int64"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -6856,6 +7663,26 @@
                   "required": [
                     "generated_sql"
                   ]
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7491,6 +8318,597 @@
         }
       }
     },
+    "/v1/projects/{project}/source-capabilities": {
+      "post": {
+        "operationId": "checkSourceCapabilities",
+        "description": "检查候选绑定，不保存草稿，不读取业务数据。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "http": {
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "service": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "contract": {
+                          "type": "string"
+                        },
+                        "analysis": {
+                          "$ref": "#/components/schemas/AnalysisPlan"
+                        },
+                        "member_sum": {
+                          "$ref": "#/components/schemas/MemberSumSpec"
+                        },
+                        "projection": {
+                          "$ref": "#/components/schemas/SourceProjection"
+                        }
+                      },
+                      "required": [
+                        "dataset",
+                        "service",
+                        "path",
+                        "contract"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "datasets": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "adapter": {
+                          "type": "string",
+                          "enum": [
+                            "postgres",
+                            "elasticsearch"
+                          ]
+                        },
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "source_ref": {
+                          "type": "string"
+                        },
+                        "resource_ref": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        },
+                        "fields": {
+                          "type": "object",
+                          "required": [
+                            "project_id"
+                          ],
+                          "maxProperties": 64,
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "query_templates": {
+                          "type": "array",
+                          "maxItems": 16,
+                          "items": {
+                            "$ref": "#/components/schemas/NamedPGTemplate"
+                          }
+                        },
+                        "query_template": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fields": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "filters": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "generated_sql": {
+                              "type": "string"
+                            },
+                            "sql": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "fields",
+                            "generated_sql",
+                            "sql"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "adapter",
+                        "dataset",
+                        "source_ref",
+                        "resource_ref",
+                        "version",
+                        "fields"
+                      ]
+                    }
+                  }
+                },
+                "minProperties": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "能力检查结果。未发布时 publication_id 为空字符串。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "project_id",
+                    "publication_id",
+                    "items"
+                  ],
+                  "properties": {
+                    "project_id": {
+                      "type": "string"
+                    },
+                    "publication_id": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "dataset",
+                          "operations"
+                        ],
+                        "properties": {
+                          "dataset": {
+                            "type": "string"
+                          },
+                          "operations": {
+                            "$ref": "#/components/schemas/SourceOperations"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "对象、修订、窗口、页长或请求字段无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "凭据无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "缺少同项目的目录与查询权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "项目、草稿或数据集不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "绑定无效或不支持观测明细",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "项目、目录或来源登记不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "读取超时",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/publications/{publication}/source-capabilities": {
+      "post": {
+        "operationId": "readPublishedCapabilities",
+        "description": "按指定发布和数据集复核来源登记与操作。仅检查元数据。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "publication",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "datasets"
+                ],
+                "properties": {
+                  "datasets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "uniqueItems": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "能力检查结果。未发布时 publication_id 为空字符串。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "project_id",
+                    "publication_id",
+                    "items"
+                  ],
+                  "properties": {
+                    "project_id": {
+                      "type": "string"
+                    },
+                    "publication_id": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "dataset",
+                          "binding_id",
+                          "binding_digest",
+                          "operations"
+                        ],
+                        "properties": {
+                          "dataset": {
+                            "type": "string"
+                          },
+                          "binding_id": {
+                            "type": "string"
+                          },
+                          "binding_digest": {
+                            "type": "string"
+                          },
+                          "operations": {
+                            "$ref": "#/components/schemas/SourceOperations"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "对象、修订、窗口、页长或请求字段无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "凭据无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "缺少同项目的目录与查询权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "项目、草稿或数据集不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "绑定无效或不支持观测明细",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "项目、目录或来源登记不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "读取超时",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects/{project}/definitions/{code}/draft": {
       "get": {
         "operationId": "readProjectDraft",
@@ -7700,6 +9118,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -7894,6 +9332,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -8047,6 +9505,9 @@
                         },
                         "member_sum": {
                           "$ref": "#/components/schemas/MemberSumSpec"
+                        },
+                        "projection": {
+                          "$ref": "#/components/schemas/SourceProjection"
                         }
                       },
                       "required": [
@@ -8276,6 +9737,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8545,6 +10026,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "description": "读取同一项目和已发布版本固定的 PostgreSQL 或 Elasticsearch 绑定。"
@@ -8617,6 +10118,9 @@
                     },
                     "member_sum": {
                       "$ref": "#/components/schemas/MemberSumSpec"
+                    },
+                    "projection": {
+                      "$ref": "#/components/schemas/SourceProjection"
                     }
                   },
                   "required": [
@@ -8768,6 +10272,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8973,6 +10497,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -9101,6 +10645,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -9311,6 +10875,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -9422,6 +11006,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -9686,6 +11290,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -9814,6 +11438,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -10092,6 +11736,26 @@
                 }
               }
             }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -10203,6 +11867,26 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "目录操作超时或中断。写操作请先核对结果。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -11196,6 +12880,26 @@
                 }
               }
             }
+          },
+          "503": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "任务访问依赖不可用，请保留原任务编号重试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -11307,6 +13011,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            },
+            "description": "任务访问依赖不可用，请保留原任务编号重试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -11990,6 +13714,65 @@
           }
         }
       },
+      "SourceDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "supported",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "supported": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceOperations": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observations",
+          "aggregate",
+          "snapshot",
+          "history",
+          "elapsed",
+          "member_sum",
+          "analysis"
+        ],
+        "properties": {
+          "observations": {
+            "$ref": "#/components/schemas/SourceDecision"
+          },
+          "aggregate": {
+            "$ref": "#/components/schemas/SourceDecision"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/SourceDecision"
+          },
+          "history": {
+            "$ref": "#/components/schemas/SourceDecision"
+          },
+          "elapsed": {
+            "$ref": "#/components/schemas/SourceDecision"
+          },
+          "member_sum": {
+            "$ref": "#/components/schemas/SourceDecision"
+          },
+          "analysis": {
+            "$ref": "#/components/schemas/SourceDecision"
+          }
+        }
+      },
       "HTTPSourceBinding": {
         "type": "object",
         "properties": {
@@ -12010,6 +13793,9 @@
           },
           "member_sum": {
             "$ref": "#/components/schemas/MemberSumSpec"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/SourceProjection"
           }
         },
         "required": [
@@ -13655,6 +15441,32 @@
                         },
                         "retracted": {
                           "type": "boolean"
+                        },
+                        "retraction_unknown": {
+                          "type": "boolean",
+                          "description": "When true, retracted is a legacy placeholder, not evidence."
+                        },
+                        "source_module_id": {
+                          "oneOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer",
+                              "format": "int64"
+                            }
+                          ]
+                        },
+                        "source_endpoint_id": {
+                          "oneOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer",
+                              "format": "int64"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -15210,6 +17022,61 @@
             "additionalProperties": false
           }
         ]
+      },
+      "SourceProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation",
+          "records",
+          "envelope",
+          "fields"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "observations",
+              "snapshot"
+            ]
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "minItems": 1,
+            "maxItems": 12
+          },
+          "envelope": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minItems": 1,
+              "maxItems": 12
+            }
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minItems": 1,
+              "maxItems": 12
+            }
+          }
+        }
       }
     }
   }

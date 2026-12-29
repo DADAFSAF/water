@@ -23,7 +23,7 @@ type draftCompletedAtDeadline struct{ BindingStore }
 func (draftCompletedAtDeadline) ReadProjectDraft(ctx context.Context, _, _ string) (catalog.ProjectDraft, error) {
 	<-ctx.Done()
 	return catalog.ProjectDraft{Definition: "definition", Revision: 2, BoundDraft: catalog.BoundDraft{
-		Elapsed: &catalog.ElapsedSpec{Start: "paid", End: "received"},
+		Scope: "P", Elapsed: &catalog.ElapsedSpec{Start: "paid", End: "received"},
 		HTTP: []catalog.HTTPBinding{
 			{Dataset: "paid", Service: "pay", Path: "/payments", Contract: "v1"},
 			{Dataset: "received", Service: "order", Path: "/receipts", Contract: "v2"},
@@ -108,4 +108,30 @@ func TestDraftRejectsMixedClocks(t *testing.T) {
 			}
 		}
 	})
+}
+
+type wrongPreviewProject struct{ BindingStore }
+
+func (wrongPreviewProject) ReadProjectDraft(context.Context, string, string) (catalog.ProjectDraft, error) {
+	return catalog.ProjectDraft{Definition: "other", Revision: 2, BoundDraft: catalog.BoundDraft{Scope: "Q", Elapsed: &catalog.ElapsedSpec{Start: "a", End: "b"}}}, nil
+}
+
+func TestPreviewElapsedRejectsMismatchedProject(t *testing.T) {
+	out := requestDraftPreview(t, wrongPreviewProject{}, previewBody)
+	if out.Code != 422 || !strings.Contains(out.Body.String(), `"code":"source_project_mapping"`) || strings.Contains(out.Body.String(), "other") {
+		t.Fatal(out.Code, out.Body)
+	}
+}
+
+func TestElapsedPreviewCancelledBeforeDraft(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	store := new(observationDraftStore)
+	req := httptest.NewRequestWithContext(ctx, "POST", "/v1/projects/P/definitions/sample/draft/elapsed", strings.NewReader(previewBody))
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+	out := httptest.NewRecorder()
+	previewRouter(Directory{Bindings: store}).ServeHTTP(out, req)
+	if out.Code != http.StatusGatewayTimeout || store.calls.Load() != 0 {
+		t.Fatal(out.Code, store.calls.Load(), out.Body)
+	}
 }

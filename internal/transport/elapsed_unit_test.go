@@ -7,6 +7,14 @@ import (
 	"github.com/DADAFSAF/water/internal/source"
 )
 
+func TestUnknownWithdrawalStopsElapsed(t *testing.T) {
+	complete := true
+	page := source.Page{Coverage: source.Coverage{Complete: &complete}, Items: []source.Record{{RetractionUnknown: true}}}
+	if _, reason := elapsedEvent(page, 10); reason != "retraction_unknown" {
+		t.Fatal(reason)
+	}
+}
+
 func TestElapsedOutputUnit(t *testing.T) {
 	for _, tc := range []struct {
 		unit string

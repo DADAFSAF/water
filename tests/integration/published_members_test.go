@@ -37,7 +37,7 @@ func memberServer(t *testing.T) (*memberService, *httptest.Server) {
 
 func (m *memberService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/infra/api/project-registrations/demo" {
-		_, _ = w.Write([]byte(`{"project_id":"demo"}`))
+		_, _ = w.Write([]byte(`{"project_id":"demo","category_codes":[]}`))
 		return
 	}
 	m.reads.Add(1)

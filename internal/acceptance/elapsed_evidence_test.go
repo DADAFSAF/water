@@ -25,6 +25,7 @@ func TestElapsedReasonRequiresEvidence(t *testing.T) {
 	olderConflict := strings.Replace(conflict, "]", ","+newer+"]", 1)
 	ambiguous := pair(strings.Replace(row, `"r"`, `"b"`, 1))
 	for _, tc := range []struct{ reason, valid, invalid string }{
+		{"retraction_unknown", strings.Replace(one, `"revision":1`, `"revision":1,"retraction_unknown":true`, 1), one},
 		{"conflicting_revision", conflict, pair(row)},
 		{"conflicting_revision", olderConflict, pair(newer)},
 		{"ambiguous_observation", ambiguous, conflict},
@@ -141,7 +142,7 @@ func checkPartialRead(t *testing.T, reason string) {
 }
 
 func TestUnresolvedBindingHasNoPage(t *testing.T) {
-	for _, reason := range []string{"binding_unavailable", "source_unconfigured"} {
+	for _, reason := range []string{"binding_unavailable", "binding_integrity_failed", "source_unconfigured"} {
 		c := reasonCase(t, reason)
 		checkComparison(t, c, reasonResponse(reason, "null"), false)
 		checkComparison(t, c, reasonResponse(reason, `{"object_id":"order","existence":"present","coverage":{"complete":true},"items":[]}`), true)
@@ -161,4 +162,10 @@ func TestElapsedPageLimits(t *testing.T) {
 	full := strings.Replace(good, `"items":[]`, `"items":[`+strings.Repeat(row+",", 599)+row+"]", 1)
 	checkComparison(t, c, full, false)
 	checkComparison(t, c, strings.Replace(full, `"next_cursor":"next","items":[`, `"next_cursor":"next","items":[`+row+",", 1), true)
+}
+
+func TestToolPartialEvidence(t *testing.T) {
+	for _, reason := range []string{"mcp_result_unknown", "mcp_tool_unavailable", "mcp_contract_mismatch", "mcp_access_denied"} {
+		checkPartialRead(t, reason)
+	}
 }

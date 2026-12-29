@@ -31,10 +31,12 @@ func TestListingWaterd(t *testing.T) {
 }
 
 type waterdFixture struct {
+	stderr                                               io.Writer
+	gateway, toolSources                                 string
 	analytics, emulator                                  string
 	readerToken, secondToken, directoryToken, queryToken string
 	binary, algorithm, catalogDSN, sourceDSN, mapping    string
-	infraURL, httpSources, workDir                       string
+	infraURL, httpSources, esSources, workDir            string
 }
 
 func (f listingSource) buildWaterd(t *testing.T, store postgres.Store) waterdFixture {
@@ -121,6 +123,7 @@ func (f waterdFixture) withProcess(t *testing.T, pub string, want int, verify fu
 	s := listingServer{client: client, base: "http://" + addr, token: f.readerToken, publication: pub, algorithm: f.algorithm}
 	cmd := f.command(t)
 	cmd.Dir = f.workDir
+	cmd.Stderr = f.stderr
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(strings.ToUpper(entry), "WATER_") {
 			cmd.Env = append(cmd.Env, entry)
@@ -130,11 +133,17 @@ func (f waterdFixture) withProcess(t *testing.T, pub string, want int, verify fu
 	if f.analytics != "" {
 		cmd.Env = append(cmd.Env, "WATER_ANALYTICS_DSN="+f.sourceDSN, "WATER_PG_SOURCES="+f.analytics)
 	}
-	if f.sourceDSN != "" {
+	if f.mapping != "" {
 		cmd.Env = append(cmd.Env, "WATER_EVOLUTION_DSN="+f.sourceDSN, "WATER_EVOLUTION_SOURCE="+strings.Replace(f.mapping, "PUBLICATION_ID", pub, 1))
 	}
 	if f.infraURL != "" {
 		cmd.Env = append(cmd.Env, "WATER_INFRA_URL="+f.infraURL, "WATER_HTTP_SOURCES="+f.httpSources)
+	}
+	if f.toolSources != "" {
+		cmd.Env = append(cmd.Env, "WATER_MCP_GATEWAY="+f.gateway, "WATER_MCP_SOURCES="+f.toolSources, "WATER_MCP_READ_TOKEN=local-reader")
+	}
+	if f.esSources != "" {
+		cmd.Env = append(cmd.Env, "WATER_ES_SOURCES="+f.esSources)
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

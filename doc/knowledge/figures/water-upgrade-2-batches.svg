@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 652" width="1120" height="652" role="img" aria-labelledby="title desc">
+  <title id="title">Water 第二次升级 · 七批施工依赖</title>
+  <desc id="desc">U01 到 U07 逐批执行。每批完成定向验证和复核后才能进入下一批。全量、竞态和联合验收在 U07 进行。现场实测与消融评测另计。</desc>
+  <defs>
+    <marker id="end" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102f4f"/></marker>
+    <style>
+      text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-anchor:middle;fill:#112d46;font-size:19px}
+      .name{font-size:23px;font-weight:700}
+      .block{fill:#e7f0fa;stroke:#153958;stroke-width:3}
+      .branch{fill:#d9f1eb;stroke:#07554e;stroke-width:3}
+      .dark{fill:#133554;stroke:#062640;stroke-width:3}
+      .white{fill:white}
+      .flow{fill:none;stroke:#102f4f;stroke-width:4;stroke-linejoin:round;marker-end:url(#end)}
+    </style>
+  </defs>
+  <rect width="1120" height="652" fill="white"/>
+  <text x="560" y="40" class="name">Water 第二次升级 · 施工依赖</text>
+  <rect x="28" y="72" width="320" height="104" rx="10" class="block"/>
+  <text x="188" y="114" class="name">U01　来源注册与兼容</text>
+  <text x="188" y="150">验证旧草稿、绑定和历史摘要</text>
+  <path d="M349 124H395" class="flow"/>
+  <rect x="400" y="72" width="320" height="104" rx="10" class="block"/>
+  <text x="560" y="114" class="name">U02　共用读取与能力</text>
+  <text x="560" y="150">试算、正式查询和适配器验证</text>
+  <path d="M721 124H767" class="flow"/>
+  <rect x="772" y="72" width="320" height="104" rx="10" class="block"/>
+  <text x="932" y="114" class="name">U03　识别与字段映射</text>
+  <text x="932" y="150">项目分类、原值、发布兼容</text>
+  <path d="M932 178V207H255V239" class="flow"/>
+  <path d="M484 296H633" class="flow"/>
+  <rect x="28" y="244" width="454" height="103" rx="10" class="branch"/>
+  <text x="255" y="284" class="name">U04　Water 读取外部 MCP</text>
+  <text x="255" y="320">公共 Go SDK、网关和服务转发</text>
+  <rect x="638" y="244" width="454" height="103" rx="10" class="branch"/>
+  <text x="865" y="284" class="name">U05　Water API 开放为工具</text>
+  <text x="865" y="320">全量发现、按需发布、核对响应</text>
+  <path d="M865 349V388" class="flow"/>
+  <rect x="638" y="393" width="454" height="93" rx="10" class="block"/>
+  <text x="865" y="431" class="name">U06　工作台与 Agent 联动</text>
+  <text x="865" y="464">传查询条件、按需取证、返回工作台</text>
+  <path d="M865 488V510H710V533" class="flow"/>
+  <text x="255" y="421" class="name">逐批验证，按序交接</text>
+  <text x="255" y="456">当前批次未完成，下一批暂不启动</text>
+  <rect x="205" y="538" width="710" height="91" rx="10" class="dark"/>
+  <text x="560" y="575" class="name white">U07　独立复核与交付对账</text>
+  <text x="560" y="607" class="white">集中执行全量测试、竞态检测和联合验收，现场验证单列</text>
+</svg>

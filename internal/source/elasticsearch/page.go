@@ -134,7 +134,7 @@ func (r Reader) page(resp searchResponse, q source.Query, after []any) (source.P
 
 func (r Reader) record(h hit) (source.Record, sortKey, error) {
 	f := r.fields
-	var row source.Record
+	row := source.Record{RetractionUnknown: true}
 	var key sortKey
 	if err := r.checkProject(h); err != nil {
 		return row, key, err
@@ -220,6 +220,12 @@ func (r Reader) directoryFields(h hit, row *source.Record) error {
 				return fieldError(h, mapping.role, mapping.name, "string or positive integer")
 			}
 			*mapping.target = strconv.FormatInt(id, 10)
+		}
+		raw := h.Fields[mapping.name][0]
+		if mapping.role == "module_id" {
+			row.SourceModuleID = &raw
+		} else {
+			row.SourceEndpointID = &raw
 		}
 	}
 	name := r.fields.EndpointName

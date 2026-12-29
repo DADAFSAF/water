@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1015" width="1120" height="1015" role="img" aria-labelledby="title desc">
+  <title id="title">Water 与 MCP 的两条调用路径及工作台提问入口</title>
+  <desc id="desc">Water 检查 Infra 项目分类 category_codes 中是否有 mcp_code 标签，再从绑定定位网关服务和工具。上方是 Water 通过公共 Go SDK、网关和 Go MCP 服务调用读取工具，中间是 Agent 或 Harness 通过网关调用已选择发布的 Water API，候选范围包括全部公开操作。下方是工作台将问题和所选结果的已提交条件交给 Agent 实时重查，Agent 按需经网关核对日志、发布和实验。箭头表示请求方向，结果沿原路返回。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#132f4a"/></marker>
+    <style>
+      text {font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:20px;fill:#132f4a;text-anchor:middle}
+      .heading {font-size:25px;font-weight:bold}
+      .label {font-size:22px;font-weight:bold}
+      .light {fill:white}
+      .card {fill:#e8f1fb;stroke:#132f4a;stroke-width:3}
+      .water {fill:#075550;stroke:#053933;stroke-width:3}
+      .gw {fill:#153b60;stroke:#132f4a;stroke-width:3}
+      .arrow {fill:none;stroke:#132f4a;stroke-width:4;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1120" height="1015" fill="#fff"/>
+  <text x="560" y="38" class="heading">Water 与 MCP · 第二次升级设计范围</text>
+  <rect x="24" y="61" width="1072" height="111" rx="12" fill="#fff4d4" stroke="#673d00" stroke-width="3"/>
+  <text x="560" y="100" class="label">Infra 项目分类　含 mcp_code 走 MCP 网关，其他项目沿用原路径</text>
+  <text x="560" y="140">项目识别不探测业务库。MCP 服务负责发布工具，Water 按绑定调用。</text>
+  <text x="560" y="221" class="heading">A　Water 按绑定读取外部观测</text>
+  <rect x="24" y="245" width="231" height="107" rx="10" class="water"/>
+  <text x="139" y="287" class="light label">Water</text>
+  <text x="139" y="323" class="light">公共 Go SDK</text>
+  <path d="M256 298H296" class="arrow"/>
+  <rect x="303" y="245" width="231" height="107" rx="10" class="gw"/>
+  <text x="418" y="287" class="light label">agentgateway</text>
+  <text x="418" y="323" class="light">/{来源 Code}/mcp</text>
+  <path d="M535 298H575" class="arrow"/>
+  <rect x="582" y="245" width="231" height="107" rx="10" class="gw"/>
+  <text x="697" y="287" class="light label">Go MCP 服务</text>
+  <text x="697" y="323" class="light">原生执行或转发</text>
+  <path d="M814 298H854" class="arrow"/>
+  <rect x="861" y="245" width="235" height="107" rx="10" class="card"/>
+  <text x="978" y="287" class="label">目标 MCP 服务</text>
+  <text x="978" y="323">仅外部目标需要</text>
+  <text x="560" y="391">外部目标的发现和调用均经 Go MCP 服务。解包后按绑定读取字段，保留原值。</text>
+  <path d="M24 422H1096" stroke="#153b60" stroke-width="2"/>
+  <text x="560" y="468" class="heading">B　Water 全部公开 API 均可作为工具，按需发布</text>
+  <rect x="24" y="491" width="307" height="107" rx="10" class="card"/>
+  <text x="178" y="533" class="label">Agent 或 Harness</text>
+  <text x="178" y="569">按工具契约发起请求</text>
+  <path d="M332 544H403" class="arrow"/>
+  <rect x="410" y="491" width="300" height="107" rx="10" class="gw"/>
+  <text x="560" y="533" class="light label">agentgateway</text>
+  <text x="560" y="569" class="light">示例 /water/mcp</text>
+  <path d="M711 544H782" class="arrow"/>
+  <rect x="789" y="491" width="307" height="107" rx="10" class="water"/>
+  <text x="943" y="533" class="light label">Water HTTP API</text>
+  <text x="943" y="569" class="light">按 OpenAPI 选定操作</text>
+  <text x="560" y="639">每次查询都重新调用 Water。保存、发布、回滚及任务控制沿用原 HTTP 接口。</text>
+  <path d="M24 660H1096" stroke="#153b60" stroke-width="2"/>
+  <text x="560" y="700" class="heading">C　工作台提问，Agent Lab 按需查询</text>
+  <rect x="24" y="723" width="307" height="107" rx="10" class="card"/>
+  <text x="178" y="765" class="label">Console 工作台</text>
+  <text x="178" y="801">问题与图表已提交的条件</text>
+  <path d="M332 776H403" class="arrow"/>
+  <rect x="410" y="723" width="300" height="107" rx="10" class="gw"/>
+  <text x="560" y="765" class="light label">Agent Lab</text>
+  <text x="560" y="801" class="light">按问题选择只读工具</text>
+  <path d="M711 776H782" class="arrow"/>
+  <rect x="789" y="723" width="307" height="107" rx="10" class="water"/>
+  <text x="943" y="765" class="light label">MCP 网关</text>
+  <text x="943" y="801" class="light">调用已发布的查询工具</text>
+  <text x="560" y="868">Water 提供观测和计算依据。需要核对原因时，Agent 可追加查询日志、发布或实验记录。</text>
+  <text x="560" y="907">保留用户指定的历史截止。未提交的筛选修改和后续切页不改变原问题。</text>
+  <rect x="24" y="946" width="1072" height="50" rx="8" fill="#153b60"/>
+  <text x="560" y="979" class="light">箭头表示请求方向。返回时 MCP 仅作协议封装，保留 各服务的结果与错误。</text>
+</svg>

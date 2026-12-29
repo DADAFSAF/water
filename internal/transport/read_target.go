@@ -26,18 +26,18 @@ func (t readTarget) valid() bool {
 
 // Standalone readers use their scoped bindings when no Infra registry is configured.
 func (d Directory) allowProjectRead(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
-	return d.ProjectExists == nil || d.requireProject(ctx, w, r, r.PathValue("project"))
+	return (d.ProjectExists == nil && d.ProjectLookup == nil) || d.requireProject(ctx, w, r, r.PathValue("project"))
 }
 
 func (d Directory) pinRead(ctx context.Context, w http.ResponseWriter, r *http.Request, t readTarget, started time.Time) (string, bool) {
-	if !d.allowProjectRead(ctx, w, r) {
+	if queryBindingFailure(ctx, w, r, nil) || !d.allowProjectRead(ctx, w, r) {
 		return "", false
 	}
 	if t.definition == "" {
 		return t.publication, true
 	}
 	pub, err := d.Bindings.ActivePublication(ctx, t.project, t.definition, started)
-	if errors.Is(err, context.DeadlineExceeded) || (err == nil && ctx.Err() != nil) {
+	if lookupInterrupted(ctx, err) {
 		fail(w, r, "active publication lookup timeout", http.StatusGatewayTimeout)
 		return "", false
 	}
@@ -50,8 +50,12 @@ func (d Directory) pinRead(ctx context.Context, w http.ResponseWriter, r *http.R
 
 // Query reads share the same budget across publication selection and binding
 // resolution. A late binding must not start a business read.
+func lookupInterrupted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
 func queryBindingFailure(ctx context.Context, w http.ResponseWriter, r *http.Request, err error) bool {
-	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+	if lookupInterrupted(ctx, err) {
 		fail(w, r, "source binding lookup timeout", http.StatusGatewayTimeout)
 		return true
 	}

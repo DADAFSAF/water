@@ -54,7 +54,13 @@ func readPage(ctx context.Context, reader source.ObservationReader, q source.Que
 	if err := ctx.Err(); err != nil {
 		return source.Page{}, err
 	}
-	return reader.Read(ctx, q)
+	page, err := reader.Read(ctx, q)
+	// A reader may finish decoding after cancellation. Accept the page only
+	// while the shared budget is live, before merging it with earlier pages.
+	if cause := ctx.Err(); cause != nil {
+		return source.Page{}, cause
+	}
+	return page, err
 }
 
 func sameRead(first, next source.Page) bool {

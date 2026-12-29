@@ -15,6 +15,7 @@ var ErrNoActivePublication = errors.New("no active publication")
 
 // Change carries optimistic concurrency checks for a scope switch.
 type Change struct {
+	InterfaceError                      error `json:"-"` // request-scoped incompatibility, only applies to interface bindings
 	Definition, Scope, Actor, RequestID string
 	ExpectedPublication                 string // empty for the first release
 	Revision                            int64

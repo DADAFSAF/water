@@ -1,6 +1,7 @@
 package elasticsearch
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,6 +81,63 @@ func (f *pitFixture) search(t *testing.T, w http.ResponseWriter, r *http.Request
 
 func pitRow(id string, revision, tie int) any {
 	return map[string]any{"fields": map[string]any{"project": []string{"P"}, "row": []string{id}, "object": []string{"R"}, "rev": []int{revision}, "at": []int{1}, "visible": []int{2}}, "sort": []any{1, id, tie}}
+}
+
+func TestPreviewTimeoutClosesOpenedPIT(t *testing.T) {
+	var opens, searches, closes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /logs/_pit":
+			opens.Add(1)
+			_, _ = fmt.Fprint(w, `{"id":"opened"}`)
+		case "POST /_search":
+			searches.Add(1)
+			http.Error(w, "private", http.StatusGatewayTimeout)
+		case "DELETE /_pit":
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["id"] != "opened" {
+				t.Error("closed wrong snapshot", body)
+			}
+			closes.Add(1)
+			w.WriteHeader(200)
+		default:
+			t.Error(r.URL)
+			w.WriteHeader(400)
+		}
+	}))
+	t.Cleanup(server.Close)
+	reg, err := NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs"}]`, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := reg.Resolve("P", mappedLogs("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := reader.Read(t.Context(), source.Query{SinglePage: true, ObjectID: "R", EndUS: 5, AsOfUS: 3, Limit: 1})
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "private") ||
+		page.Next != "" || opens.Load() != 1 || searches.Load() != 1 || closes.Load() != 1 || len(reader.(Reader).pit.entries) != 0 {
+		t.Fatal(page, err, opens.Load(), searches.Load(), closes.Load())
+	}
+}
+
+func TestOnePagePreviewReleasesPIT(t *testing.T) {
+	f := new(pitFixture)
+	server := httptest.NewServer(f.handler(t))
+	t.Cleanup(server.Close)
+	reg, err := NewRegistry(fmt.Sprintf(`[{"scope":"P","source_ref":"es","resource_ref":"logs","version":"1","url":%q,"index":"logs"}]`, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := reg.Resolve("P", mappedLogs("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := source.Query{SinglePage: true, ObjectID: "R", EndUS: 5, AsOfUS: 3, Limit: 1}
+	page, err := reader.Read(t.Context(), q)
+	if err != nil || len(page.Items) != 1 || page.Next == "" || f.opens.Load() != 1 || f.closes.Load() != 1 || len(reader.(Reader).pit.entries) != 0 {
+		t.Fatal(page, err, f.opens.Load(), f.closes.Load())
+	}
 }
 
 func TestPITVisibilityAndExpiry(t *testing.T) {

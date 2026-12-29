@@ -20,7 +20,10 @@ func TestCLIHTTPBindings(t *testing.T) {
 		{"catalog P cursor --limit 2", "GET", root + "elapsed-publications?before=cursor&limit=2"},
 		{"model show P code", "GET", root + "definitions/code/draft"},
 		{"model import P code", "POST", root + "definitions/code/draft"},
+		{"model capabilities P", "POST", root + "source-capabilities"},
+		{"model published-capabilities P V", "POST", pub + "source-capabilities"},
 		{"model preview P code", "POST", root + "definitions/code/draft/elapsed"},
+		{"model preview-observations P code data", "POST", root + "definitions/code/draft/observations/data"},
 		{"model publish P D", "POST", def + "publications"},
 		{"model history P D cursor", "GET", def + "history?before=cursor"},
 		{"model inspect P D V", "GET", def + "history/V"},
@@ -59,6 +62,9 @@ func TestCLIHTTPBindings(t *testing.T) {
 
 func checkCommandHTTP(t *testing.T, line, method, path string) {
 	input := "{}"
+	if line == "model preview-observations P code data" {
+		input = `{"revision":2,"object_id":"order","start_us":0,"end_us":10,"as_of_us":20,"limit":2}`
+	}
 	if strings.HasPrefix(line, "endpoints ") {
 		input = "openapi: 3.0.3\npaths: {/a: {get: {}}}"
 	}
@@ -80,6 +86,9 @@ func checkCommandHTTP(t *testing.T, line, method, path string) {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
 		}
 		body, err := io.ReadAll(r.Body)
+		if line == "model preview-observations P code data" && strings.TrimSpace(string(body)) != input {
+			t.Errorf("changed draft preview request: %q", body)
+		}
 		wantsBody := method == "POST" && line != "run cancel job"
 		if err != nil || (len(body) > 0) != wantsBody || (r.Header.Get("Content-Type") == "application/json") != wantsBody {
 			t.Errorf("unexpected body: %q %v", body, err)
@@ -103,10 +112,13 @@ func checkCommandHTTP(t *testing.T, line, method, path string) {
 // expected response from the runtime contract.
 func commandSample(line string) string {
 	samples := map[string]string{
+		"model preview-observations":        `{"definition_id":"sample","draft_revision":2,"dataset":"events","source_ref":"east","version":"v1","truncated":false,"page":{"object_id":"order","existence":"present","items":[],"coverage":{"complete":true}}}`,
 		"contract":                          `{"openapi":"3.1.0","info":{},"paths":{}}`,
 		"catalog":                           `{"items":[]}`,
 		"model show":                        `{"definition_id":"sample","scope":"sample","revision":1,"yaml":"sample","http":[]}`,
 		"model import":                      `{"definition_id":"sample","revision":1}`,
+		"model capabilities":                `{"project_id":"P","publication_id":"","items":[]}`,
+		"model published-capabilities":      `{"project_id":"P","publication_id":"V","items":[]}`,
 		"model preview":                     `{"object_id":"sample","start_us":1,"end_us":1,"as_of_us":1,"elapsed_us":1,"start":{},"end":{},"definition_id":"sample","draft_revision":1,"elapsed_unit":"sample","elapsed_value":"sample"}`,
 		"model publish":                     `{"publication_id":"sample"}`,
 		"model history":                     `{"items":[]}`,

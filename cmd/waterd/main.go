@@ -69,7 +69,10 @@ func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory
 	}
 	defer closeCounts()
 	directory.CountSources = counts
-	store := postgres.Store{DB: db, ValidateTemplates: counts.ValidateTemplates, ValidateSources: directory.ValidateSources}
+	if err := directory.ConfigureSources(); err != nil {
+		return err
+	}
+	store := postgres.Store{DB: db, ValidateTemplates: counts.ValidateTemplates, ValidateSources: directory.ValidateRegistrations}
 	limits := task.Limits{Workers: 2, Pending: 32, Entries: 128, PayloadBytes: 2 << 20, Retention: 5 * time.Minute}
 	for _, client := range clients {
 		if client.Evolution {
@@ -107,12 +110,16 @@ func configureClients(scope, token string) ([]transport.Client, transport.Direct
 			return nil, directory, err
 		}
 		directory.ProjectExists = projects.Exists
+		directory.ProjectLookup = projects.Lookup
 	}
 	if raw := os.Getenv("WATER_HTTP_SOURCES"); raw != "" {
 		directory.ObservationSources, err = httpobs.NewRegistry(raw)
 		if err != nil {
 			return nil, directory, err
 		}
+	}
+	if err = configureGateway(&directory); err != nil {
+		return nil, directory, err
 	}
 	if raw := os.Getenv("WATER_ES_SOURCES"); raw != "" {
 		directory.SearchSources, err = elasticsearch.NewRegistry(raw)
@@ -184,12 +191,27 @@ func openHistory(dsn string, clients []transport.Client) (*task.History, func(),
 // openReadDB sends a PostgreSQL cancel request when the operation context ends.
 // Bound the wait for acknowledgement if the database becomes unreachable.
 func openReadDB(dsn string) (*sql.DB, error) {
+	cfg, err := databaseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return stdlib.OpenDB(*cfg), nil
+}
+
+func databaseConfig(dsn string) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
+	// pgx otherwise sends this libpq-only option as a server parameter.
+	if mode, present := cfg.RuntimeParams["gssencmode"]; present {
+		if mode != "disable" {
+			return nil, errors.New("unsupported PostgreSQL GSS encryption mode")
+		}
+		delete(cfg.RuntimeParams, "gssencmode")
+	}
 	cfg.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
 		return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: 2 * time.Second}
 	}
-	return stdlib.OpenDB(*cfg), nil
+	return cfg, nil
 }

@@ -73,6 +73,7 @@ func withCatalog(t *testing.T, verify func(*testing.T, *sql.DB, postgres.Store))
 		"; GRANT UPDATE(draft,draft_rev,updated_at) ON definitions TO " + role +
 		"; GRANT UPDATE(effective_to) ON publications TO " + role +
 		"; GRANT INSERT ON audit_events TO " + role +
+		"; GRANT SELECT(request_id,target_kind,target_ref,actor_ref,action,outcome) ON audit_events TO " + role +
 		"; GRANT SELECT, INSERT ON modules,endpoints TO " + role +
 		"; GRANT UPDATE(name,updated_at) ON modules,endpoints TO " + role)
 	must(e)

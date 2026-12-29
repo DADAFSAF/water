@@ -69,12 +69,12 @@ func TestAsyncAdmissionTimeoutDoesNotReserveKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clients := []Client{{Name: "owner", Token: "secret", Scope: "demo", Evolution: true}}
 		var checks, executions atomic.Int32
-		allow := func(ctx context.Context, _ task.Grant) bool {
+		allow := func(ctx context.Context, _ task.Grant) error {
 			if checks.Add(1) == 1 {
 				<-ctx.Done()
-				return false
+				return ctx.Err()
 			}
-			return true
+			return nil
 		}
 		engine := func(ctx context.Context, obj, axis string, in task.Request) (task.Result, *task.Problem) {
 			executions.Add(1)
@@ -104,12 +104,12 @@ func TestRunAccessTimeoutPreservesTask(t *testing.T) {
 		clients := []Client{{Name: "owner", Token: "secret", Scope: "demo", Evolution: true}}
 		var slow atomic.Bool
 		var executions atomic.Int32
-		allow := func(ctx context.Context, _ task.Grant) bool {
+		allow := func(ctx context.Context, _ task.Grant) error {
 			if slow.Load() {
 				<-ctx.Done()
-				return false
+				return ctx.Err()
 			}
-			return true
+			return nil
 		}
 		engine := func(ctx context.Context, _, _ string, _ task.Request) (task.Result, *task.Problem) {
 			executions.Add(1)

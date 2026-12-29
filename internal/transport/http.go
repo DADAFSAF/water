@@ -3,7 +3,6 @@ package transport
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/core/timeline"
 	"github.com/DADAFSAF/water/internal/jsoncheck"
+	"github.com/DADAFSAF/water/internal/requestid"
 	"github.com/DADAFSAF/water/internal/source"
 	"github.com/DADAFSAF/water/internal/task"
 )
@@ -65,6 +65,11 @@ func RunRoutes(store reader, ready func(context.Context) error, clients []Client
 
 // Routes adds configured directory operations.
 func (directory Directory) Routes(store reader, ready func(context.Context) error, clients []Client, apply task.Engine, history *task.History, runs *task.Runner) http.Handler {
+	if directory.Sources == nil {
+		if err := directory.ConfigureSources(); err != nil {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fail(w, r, "invalid source registry", 503) })
+		}
+	}
 	keys := credentials(clients)
 	mux := http.NewServeMux()
 	documentation(mux)
@@ -80,7 +85,10 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 		mux.HandleFunc(publishedMembersPattern, keys.protect(directory.readPublishedMembers))
 		mux.HandleFunc(elapsedPattern, keys.protect(directory.measureElapsed))
 		mux.HandleFunc(currentElapsedPattern, keys.protect(directory.measureElapsed))
+		mux.HandleFunc(candidateCapabilitiesPattern, keys.protect(directory.capabilities))
+		mux.HandleFunc(publishedCapabilitiesPattern, keys.protect(directory.capabilities))
 		mux.HandleFunc(elapsedPreviewPattern, keys.protect(directory.previewElapsed))
+		mux.HandleFunc(observationPreviewPattern, keys.protect(directory.previewObservations))
 		mux.HandleFunc(boundCountPattern, keys.protect(directory.readBoundCount))
 		mux.HandleFunc(currentCountPattern, keys.protect(directory.readBoundCount))
 		mux.HandleFunc(trendPattern, keys.protect(directory.readBoundCount))
@@ -111,8 +119,8 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 	mux.Handle("POST /v1/queries", keys.protect(observations))
 	mux.Handle("POST /v1/timeline", keys.protect(readTimeline(store)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Request-ID", rand.Text())
-		mux.ServeHTTP(w, r)
+		r = requestid.Start(r, w)
+		mux.ServeHTTP(w, directory.withProject(r))
 	})
 }
 

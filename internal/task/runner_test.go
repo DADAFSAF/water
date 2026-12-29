@@ -23,7 +23,7 @@ func sample() (task.Source, task.Request) {
 	return src, req
 }
 
-func permit(context.Context, task.Grant) bool { return true }
+func permit(context.Context, task.Grant) error { return nil }
 
 func runner(t *testing.T, allow task.Authorize, engine task.Engine) *task.Runner {
 	t.Helper()
@@ -149,8 +149,11 @@ func TestRunnerSlotAndDeadline(t *testing.T) {
 func TestRunnerSourceAndAccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var denied atomic.Bool
-		r := runner(t, func(_ context.Context, g task.Grant) bool {
-			return !denied.Load() && g.Dataset == "log" && g.BindingDigest == "v1"
+		r := runner(t, func(_ context.Context, g task.Grant) error {
+			if denied.Load() || g.Dataset != "log" || g.BindingDigest != "v1" {
+				return task.ErrUnavailable
+			}
+			return nil
 		}, yi.ApplyContext)
 		src, in := sample()
 		original := in.Changes

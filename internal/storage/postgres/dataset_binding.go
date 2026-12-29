@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/DADAFSAF/water/internal/catalog"
@@ -30,30 +29,14 @@ func publishDatasetBinding(ctx context.Context, tx *sql.Tx, version, scope strin
 
 // ReadDatasetBinding resolves an immutable PG or ES mapping within the publication scope.
 func (s Store) ReadDatasetBinding(ctx context.Context, scope, pub, dataset string) (catalog.PublishedDatasetBinding, error) {
-	var b catalog.PublishedDatasetBinding
-	var mapping []byte
-	var matches int
-	var intact bool
-	err := s.DB.QueryRowContext(ctx, `SELECT b.id,b.dataset_code,b.adapter,b.source_ref,b.resource_ref,b.mapping,b.digest,`+bindingIntegritySQL+`,count(*) OVER ()
- FROM publications p JOIN definition_versions v ON v.id=p.version_id JOIN bindings b ON b.version_id=p.version_id AND b.scope_ref=p.scope_ref
- WHERE p.scope_ref=$1 AND p.id=$2 AND b.dataset_code=$3 LIMIT 1`, scope, pub, dataset).
-		Scan(&b.ID, &b.Dataset, &b.Adapter, &b.Source, &b.Resource, &mapping, &b.Digest, &intact, &matches)
-	if errors.Is(err, sql.ErrNoRows) {
-		return catalog.PublishedDatasetBinding{}, catalog.ErrBindingNotFound
-	}
+	row, err := s.readStoredBinding(ctx, scope, pub, dataset)
 	if err != nil {
 		return catalog.PublishedDatasetBinding{}, err
 	}
-	if !intact || matches != 1 {
-		return catalog.PublishedDatasetBinding{}, catalog.ErrInvalidBinding
-	}
-	if b.Adapter == "http" {
+	if row.http != nil {
 		return catalog.PublishedDatasetBinding{}, catalog.ErrBindingNotFound
 	}
-	if !restoreDataset(&b.DatasetBinding, mapping, b.Digest) {
-		return catalog.PublishedDatasetBinding{}, catalog.ErrInvalidBinding
-	}
-	return b, nil
+	return catalog.PublishedDatasetBinding{ID: row.id, Digest: row.digest, DatasetBinding: row.dataset}, nil
 }
 
 func restoreDataset(b *catalog.DatasetBinding, mapping []byte, digest string) bool {

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 830" width="1120" height="830" role="img" aria-labelledby="title desc">
+  <title id="title">Water 数据源扩展验收 · 方案 D</title>
+  <desc id="desc">同一批独立样本通过正式入口和后端能力检查。明细、快照、汇总合同分别复用到测试适配器和具备该能力的真实适配器。拒绝路径验证业务读取次数为零。结果对照原值、版本和证据。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#153956"/></marker>
+    <style>
+      text {font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif; font-size:21px; fill:#102e47; text-anchor:middle}
+      .head {font-size:25px; font-weight:bold}
+      .light {fill:white}
+      .card {fill:#eef5fd; stroke:#153956; stroke-width:3}
+      .arrow {fill:none; stroke:#153956; stroke-width:4; marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1120" height="830" fill="#fff"/>
+  <text x="560" y="42" class="head">Water 数据源扩展验收 · 公共合同与适配器复验</text>
+  <rect x="30" y="70" width="1060" height="93" rx="12" fill="#143954"/>
+  <text x="560" y="107" class="head light">固定来源输入与独立预期</text>
+  <text x="560" y="141" class="light">两组字段名 · 原值和类型 · 对象与双时间 · 版本 · 预期调用次数</text>
+  <path class="arrow" d="M560 163V201"/>
+  <rect x="30" y="206" width="1060" height="100" rx="12" class="card"/>
+  <text x="560" y="246" class="head">正式入口与后端能力判定</text>
+  <text x="560" y="281">草稿或发布版本 → 解析项目与绑定 → 核对操作所需能力</text>
+  <path class="arrow" d="M202 307V352"/>
+  <path class="arrow" d="M560 307V352"/>
+  <path class="arrow" d="M918 307V352"/>
+  <g fill="#07534e">
+    <rect x="30" y="357" width="344" height="148" rx="12"/>
+    <rect x="388" y="357" width="344" height="148" rx="12"/>
+    <rect x="746" y="357" width="344" height="148" rx="12"/>
+  </g>
+  <text x="202" y="396" class="light head">明细合同</text>
+  <text x="202" y="437" class="light">FakeSource、HTTP、ES</text>
+  <text x="202" y="475" class="light">记录、修订、分页、覆盖</text>
+  <text x="560" y="396" class="light head">快照合同</text>
+  <text x="560" y="437" class="light">FakeSource、已登记的 HTTP</text>
+  <text x="560" y="475" class="light">当前值、历史时点、可见截止</text>
+  <text x="918" y="396" class="light head">汇总合同</text>
+  <text x="918" y="437" class="light">FakeSource、PG</text>
+  <text x="918" y="475" class="light">分组、计数、分母、覆盖</text>
+  <path class="arrow" d="M202 505V546"/>
+  <path class="arrow" d="M560 505V546"/>
+  <path class="arrow" d="M918 505V546"/>
+  <rect x="30" y="551" width="1060" height="113" rx="12" class="card"/>
+  <text x="560" y="592" class="head">逐项对照预期，再经 Console、CLI 和 HTTP 核对同一发布</text>
+  <text x="560" y="635">先核对映射与原值，再核对计算和证据。PG 耗时模板另走专用路径验证。</text>
+  <rect x="30" y="696" width="1060" height="104" rx="12" fill="#702322"/>
+  <text x="560" y="737" class="light head">每类合同都检查拒绝与失败</text>
+  <text x="560" y="775" class="light">能力缺失时业务读取为零。调用超时保留已有证据。恢复后重新读取。</text>
+</svg>

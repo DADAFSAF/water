@@ -15,14 +15,36 @@ import (
 // ElapsedPage reads one object's visible history. Applying the ordinary detail
 // window in SQL would resurrect a record corrected out of the window.
 func (r *CountRegistry) ElapsedPage(ctx context.Context, project string, dataset catalog.DatasetBinding, q source.Query) (source.Page, error) {
-	if !dataset.SupportsElapsed() || !q.Valid() || q.Cursor != "" {
-		return source.Page{}, catalog.ErrInvalidBinding
-	}
-	plan, err := r.elapsedPlan(project, dataset)
+	reader, err := r.ResolveElapsed(project, dataset)
 	if err != nil {
 		return source.Page{}, err
 	}
-	return r.readElapsed(ctx, plan, q)
+	return reader.Read(ctx, q)
+}
+
+type elapsedReader struct {
+	registry *CountRegistry
+	plan     elapsedPlan
+}
+
+// ResolveElapsed prepares the registered query once. Only Read may open a business transaction.
+func (r *CountRegistry) ResolveElapsed(project string, dataset catalog.DatasetBinding) (source.ObservationReader, error) {
+	if !dataset.SupportsElapsed() {
+		return nil, catalog.ErrInvalidBinding
+	}
+	plan, err := r.elapsedPlan(project, dataset)
+	if err != nil {
+		return nil, err
+	}
+	return elapsedReader{r, plan}, nil
+}
+
+// Read executes the validated elapsed projection in the caller's budget.
+func (r elapsedReader) Read(ctx context.Context, q source.Query) (source.Page, error) {
+	if !q.Valid() || q.Cursor != "" {
+		return source.Page{}, catalog.ErrInvalidBinding
+	}
+	return r.registry.readElapsed(ctx, r.plan, q)
 }
 
 type elapsedPlan struct {

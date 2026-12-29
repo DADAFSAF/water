@@ -14,13 +14,27 @@ const releaseColumns = `p.id,p.version_id,v.draft_rev,p.effective_to IS NULL,p.a
 
 // ReleaseHistory pages through activations, including repeated use of a version.
 func (s Store) ReleaseHistory(ctx context.Context, scope, definition, before string, limit int) ([]catalog.Release, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+releaseColumns+`
+	return s.ListReleases(ctx, scope, definition, catalog.ReleaseFilter{Before: before, Limit: limit})
+}
+
+// ListReleases leaves the original read path independent of audit privileges.
+func (s Store) ListReleases(ctx context.Context, scope, definition string, filter catalog.ReleaseFilter) ([]catalog.Release, error) {
+	args := []any{scope, definition, filter.Before, filter.Limit}
+	query := `SELECT ` + releaseColumns + `
  FROM publications p JOIN definition_versions v ON v.id=p.version_id
  WHERE p.scope_ref=$1 AND p.definition_id=$2 AND (NULLIF($3,'') IS NULL OR
  (p.effective_from,p.id)<(SELECT effective_from,id FROM publications
  WHERE scope_ref=$1 AND definition_id=$2 AND id=NULLIF($3,'')::uuid))
- ORDER BY p.effective_from DESC,p.id DESC LIMIT $4`, scope, definition, before, limit)
+ `
+	if filter.RequestID != "" {
+		query += ` AND EXISTS (SELECT 1 FROM audit_events a
+ WHERE a.request_id=$5 AND a.target_kind='publication' AND a.target_ref=p.id::text
+ AND a.actor_ref=p.actor_ref AND a.action=p.action AND a.outcome='ok')`
+		args = append(args, filter.RequestID)
+	}
+	rows, err := s.DB.QueryContext(ctx, query+` ORDER BY p.effective_from DESC,p.id DESC LIMIT $4`, args...)
 	return collectDirectory(rows, err, func(row directoryRows, r *catalog.Release) error {
+		r.RequestID = filter.RequestID
 		var at time.Time
 		err := row.Scan(&r.Publication, &r.Version, &r.Revision, &r.Active, &r.Action, &at)
 		r.From = at.UnixMicro()
@@ -75,7 +89,7 @@ func (s Store) rollbackVersion(ctx context.Context, tx *sql.Tx, c catalog.Change
 		if err := target.Validate(); err != nil {
 			return "", err
 		}
-		if err := s.validatePublication(target.BoundDraft); err != nil {
+		if err := s.validatePublication(target.BoundDraft, c.InterfaceError); err != nil {
 			return "", err
 		}
 	}
@@ -103,7 +117,7 @@ func loadReleaseBindings(ctx context.Context, db releaseReader, r *catalog.Relea
 	// Releases predating the frozen directory retain per-row checks.
 	var want map[string]string
 	if frozen != nil && (json.Unmarshal(frozen, &want) != nil || want == nil) {
-		return catalog.ErrInvalidBinding
+		return catalog.ErrBindingIntegrity
 	}
 	return loadVersionBindings(ctx, db, r, want)
 }
@@ -125,7 +139,7 @@ func loadVersionBindings(ctx context.Context, db releaseReader, r *catalog.Relea
 		return err
 	}
 	if want != nil && len(want) != len(r.HTTP)+len(r.Datasets) {
-		return catalog.ErrInvalidBinding
+		return catalog.ErrBindingIntegrity
 	}
 	return nil
 }
@@ -139,23 +153,16 @@ func appendBinding(row directoryRows, d *catalog.BoundDraft, want map[string]str
 		return err
 	}
 	if !readOnly || want != nil && want[b.Dataset] != digest {
-		return catalog.ErrInvalidBinding
+		return catalog.ErrBindingIntegrity
 	}
-	if b.Adapter == "http" {
-		return appendHTTP(d, b, mapping, digest)
+	verified, err := (storedBinding{digest: digest}).restore(b, mapping)
+	if err != nil {
+		return err
 	}
-	if !restoreDataset(&b, mapping, digest) {
-		return catalog.ErrInvalidBinding
+	if verified.http != nil {
+		d.HTTP = append(d.HTTP, *verified.http)
+	} else {
+		d.Datasets = append(d.Datasets, verified.dataset)
 	}
-	d.Datasets = append(d.Datasets, b)
-	return nil
-}
-
-func appendHTTP(d *catalog.BoundDraft, b catalog.DatasetBinding, mapping []byte, digest string) error {
-	h := catalog.HTTPBinding{Dataset: b.Dataset, Service: b.Source, Path: b.Resource}
-	if restoreHTTP(&h, mapping, digest) != nil {
-		return catalog.ErrInvalidBinding
-	}
-	d.HTTP = append(d.HTTP, h)
 	return nil
 }

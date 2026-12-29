@@ -91,6 +91,23 @@ func TestTwoSources(t *testing.T) {
 	}
 }
 
+func TestUpstreamTimeoutStatus(t *testing.T) {
+	for _, status := range []int{408, 504, 503} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			http.Error(w, "private", status)
+		}))
+		t.Cleanup(server.Close)
+		reader := readerFor(t, server.URL+"/events", true)
+		page, err := reader.Read(t.Context(), Query{ObjectID: "R", EndUS: 5, Limit: 1})
+		if err == nil || errors.Is(err, context.DeadlineExceeded) != (status != 503) ||
+			strings.Contains(err.Error(), "private") || page.Existence != "" || calls.Load() != 1 {
+			t.Fatal(status, err, page, calls.Load())
+		}
+	}
+}
+
 func TestSourceFailures(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +136,18 @@ func TestSourceFailures(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatal("followed redirect or retried")
+	}
+}
+
+func TestWithdrawalPresence(t *testing.T) {
+	var page Page
+	raw := `{"items":[{},{"retracted":false},{"retracted":true}]}`
+	if err := decodeObservation(strings.NewReader(raw), &page); err != nil {
+		t.Fatal(err)
+	}
+	rows := page.Items
+	if len(rows) != 3 || !rows[0].RetractionUnknown || rows[1].RetractionUnknown || rows[1].Retracted || !rows[2].Retracted {
+		t.Fatal(rows)
 	}
 }
 

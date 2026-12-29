@@ -28,6 +28,25 @@ func TestDatasetDeclaration(t *testing.T) {
 	}
 }
 
+func TestESTemplatePresence(t *testing.T) {
+	b := DatasetBinding{Dataset: "events", Adapter: "elasticsearch", Source: "es", Resource: "rows",
+		DatasetMapping: DatasetMapping{Version: "v1", Fields: map[string]string{"project_id": "project"}}}
+	if err := b.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b.Named = []NamedTemplate{}
+	if !errors.Is(b.Validate(), ErrAdapterConfig) {
+		t.Fatal("allowed empty template declaration on ES")
+	}
+	if _, err := b.SourceBinding(); !errors.Is(err, ErrAdapterConfig) {
+		t.Fatal("lost explicit template declaration during conversion", err)
+	}
+	b.Adapter = "postgres"
+	if err := b.Validate(); err != nil || b.HasTemplates() {
+		t.Fatal("empty PG template list changed meaning", err)
+	}
+}
+
 func TestPostgresOutcomeMapping(t *testing.T) {
 	fields := map[string]string{"project_id": "project", "occurred_at_us": "event", "available_at_us": "arrival"}
 	b := DatasetBinding{Dataset: "requests", Adapter: "postgres", Source: "pg", Resource: "view", DatasetMapping: DatasetMapping{Version: "v1", Fields: fields}}

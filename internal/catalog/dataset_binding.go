@@ -32,16 +32,18 @@ type DatasetMapping struct {
 
 // Validate checks registered references, adapter type and field mappings.
 func (b DatasetBinding) Validate() error {
-	if (b.Adapter != "postgres" && b.Adapter != "elasticsearch") ||
-		!ValidDataset(b.Dataset) || !reference(b.Source) || !reference(b.Resource) || !reference(b.Version) {
-		return ErrInvalidBinding
+	if b.Adapter != "postgres" && b.Adapter != "elasticsearch" {
+		return ErrUnknownAdapter
+	}
+	if !ValidDataset(b.Dataset) || !reference(b.Source) || !reference(b.Resource) || !reference(b.Version) {
+		return ErrAdapterConfig
 	}
 	if len(b.Fields) > 64 || b.Fields["project_id"] == "" {
 		return ErrInvalidBinding
 	}
 	isCount := b.Adapter == "postgres" && b.Fields["occurred_at_us"] != "" && b.Fields["available_at_us"] != ""
 	if !b.validTemplates() || (isCount && !b.ValidOutcomeMapping()) {
-		return ErrInvalidBinding
+		return ErrAdapterConfig
 	}
 	for logical, physical := range b.Fields {
 		if logical == "project_id" && physical == DedicatedScope {
@@ -94,8 +96,21 @@ func (b DatasetBinding) HasTemplates() bool {
 	return b.Query != nil || len(b.Named) > 0
 }
 
+// ConflictingTemplate reports a misplaced field before omitempty can erase an explicit empty list.
+func (b DatasetBinding) ConflictingTemplate() string {
+	if b.Adapter == "elasticsearch" {
+		if b.Query != nil {
+			return "query_template"
+		}
+		if b.Named != nil {
+			return "query_templates"
+		}
+	}
+	return ""
+}
+
 func (b DatasetBinding) validTemplates() bool {
-	if b.HasTemplates() && b.Adapter != "postgres" || len(b.Named) > 16 || b.Query != nil && !b.Query.valid() {
+	if b.ConflictingTemplate() != "" || len(b.Named) > 16 || b.Query != nil && !b.Query.valid() {
 		return false
 	}
 	seen := make(map[string]bool, len(b.Named))
@@ -130,25 +145,51 @@ func (b DatasetBinding) SelectTemplate(name string) (DatasetBinding, error) {
 	return b, nil
 }
 
-// SupportsElapsed requires an explicit observation projection. Generic detail
-// templates do not imply complete revision history or observation coverage.
-func (b DatasetBinding) SupportsElapsed() bool {
+// ElapsedIssue locates the first unmet projection requirement without executing SQL.
+func (b DatasetBinding) ElapsedIssue() (code, field string) {
+	if b.Adapter != "postgres" {
+		return "elapsed_unsupported", ""
+	}
 	selected, err := b.SelectTemplate("elapsed")
 	if err != nil {
-		return false
+		return "elapsed_template_missing", "elapsed"
 	}
-	t := selected.Query
+	return b.elapsedProjection(selected.Query)
+}
+
+func (b DatasetBinding) elapsedProjection(t *QueryTemplate) (code, field string) {
 	fields := []string{"object_id", "record_id", "revision", "occurred_at_us", "available_at_us", "retracted", "coverage_complete"}
-	if t.SQL != t.Generated || !slices.Equal(t.Fields, fields) || !slices.Equal(t.Filters, []string{"object_id"}) {
-		return false
-	}
 	seen := map[string]bool{b.Fields["project_id"]: true}
 	for _, key := range fields {
 		col := b.Fields[key]
-		if col == "" || seen[col] {
-			return false
+		if col == "" || !slices.Contains(t.Fields, key) {
+			return "elapsed_field_missing", key
+		}
+		if seen[col] {
+			return "elapsed_field_duplicate", key
 		}
 		seen[col] = true
 	}
-	return true
+	if !slices.Equal(t.Fields, fields) {
+		return "elapsed_projection_invalid", "fields"
+	}
+	if !slices.Equal(t.Filters, []string{"object_id"}) {
+		return "elapsed_filter_invalid", "object_id"
+	}
+	if t.SQL != t.Generated {
+		return "elapsed_sql_changed", "sql"
+	}
+	return "", ""
 }
+
+// SupportsElapsed requires the complete observation projection.
+func (b DatasetBinding) SupportsElapsed() bool { code, _ := b.ElapsedIssue(); return code == "" }
+
+// ElapsedRestriction keeps the rejected dataset and projection visible at the API boundary.
+type ElapsedRestriction struct{ Dataset, Code, Field string }
+
+// Error names the rejected projection without exposing source data.
+func (r *ElapsedRestriction) Error() string { return r.Dataset + ": " + r.Code + " " + r.Field }
+
+// Unwrap preserves invalid-binding classification.
+func (r *ElapsedRestriction) Unwrap() error { return ErrInvalidBinding }

@@ -21,14 +21,24 @@ import (
 
 // SupportsAnalysis checks the opt-in capability of an additional state source.
 func (r *Registry) SupportsAnalysis(project string, b catalog.HTTPBinding) bool {
+	return r.analysisReader(project, b) != nil
+}
+
+func (r *Registry) analysisReader(project string, b catalog.HTTPBinding) *Reader {
+	if r == nil || b.Projection != nil {
+		return nil
+	}
 	reader := r.readers[sourceKey{project, b.Service, b.Path, b.Contract}]
-	return reader != nil && reader.analysis
+	if reader == nil || !reader.analysis {
+		return nil
+	}
+	return reader
 }
 
 // ReadAnalysis fetches one bounded history and verifies the complete request echo.
 func (r *Registry) ReadAnalysis(ctx context.Context, project string, b catalog.PublishedHTTPBinding, q workflow.Request) (workflow.Snapshot, error) {
-	reader := r.readers[sourceKey{project, b.Service, b.Path, b.Contract}]
-	if reader == nil || !reader.analysis {
+	reader := r.analysisReader(project, b.HTTPBinding)
+	if reader == nil {
 		return workflow.Snapshot{}, ErrUnconfigured
 	}
 	args := url.Values{"view": {"analysis"}, "project_id": {project}, "dataset": {b.Dataset}, "contract": {b.Contract},

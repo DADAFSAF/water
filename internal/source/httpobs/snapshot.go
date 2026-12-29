@@ -12,20 +12,38 @@ import (
 	"github.com/DADAFSAF/water/internal/source"
 )
 
-var _ source.SnapshotReader = (*Reader)(nil)
+var (
+	_                     source.SnapshotReader = (*Reader)(nil)
+	errSnapshotObject                           = errors.New("snapshot object mismatch")
+	errSnapshotVisibility                       = errors.New("invalid snapshot evidence")
+	errSnapshotTime                             = errors.New("snapshot exceeds historical time")
+)
 
 type snapshotEnvelope struct {
 	Object      string          `json:"object_id"`
 	Observation json.RawMessage `json:"observation"`
 }
 
+// CheckSnapshot inspects the deployed contract without reading the object.
+func (r *Reader) CheckSnapshot(history bool) error {
+	if r.snapshots == "" || (r.projection != nil && r.projection.Operation != "snapshot") {
+		return source.ErrSnapshotUnsupported
+	}
+	if history && !r.supportsHistory() {
+		return source.ErrSnapshotHistoryUnsupported
+	}
+	return nil
+}
+
+// A historical source cannot prove the requested instant without an observation clock.
+func (r *Reader) supportsHistory() bool {
+	return r.snapshots == "history" && (r.projection == nil || len(r.projection.Fields["observed_at_us"]) > 0)
+}
+
 // ReadSnapshot uses the same registered read-only address as raw observations.
 func (r *Reader) ReadSnapshot(ctx context.Context, q source.SnapshotQuery) (source.Snapshot, error) {
-	switch {
-	case r.snapshots == "":
-		return source.Snapshot{}, source.ErrSnapshotUnsupported
-	case r.snapshots == "current" && q.AtUS != nil:
-		return source.Snapshot{}, source.ErrSnapshotHistoryUnsupported
+	if err := r.CheckSnapshot(q.AtUS != nil); err != nil {
+		return source.Snapshot{}, err
 	}
 	args := url.Values{"view": {"snapshot"}, "object_id": {q.ObjectID}, "as_of_us": {strconv.FormatInt(q.AsOfUS, 10)}}
 	if q.AtUS != nil {
@@ -35,7 +53,49 @@ func (r *Reader) ReadSnapshot(ctx context.Context, q source.SnapshotQuery) (sour
 	if err := r.readJSON(ctx, args, &wire); err != nil {
 		return source.Snapshot{}, err
 	}
-	return wire.decode(q, r.snapshots == "history")
+	result, err := wire.decode(q, r.supportsHistory())
+	if err != nil && r.tool != nil {
+		return source.Snapshot{}, r.snapshotToolError(err)
+	}
+	return result, err
+}
+
+// Keep field errors distinct from a well-typed response outside the requested scope.
+func (r *Reader) snapshotToolError(err error) error {
+	var drift *source.FieldDrift
+	if errors.As(err, &drift) {
+		copy := *drift
+		copy.Column = r.snapshotColumn(copy.Field)
+		return &copy
+	}
+	detail := &source.FieldDrift{}
+	switch {
+	case errors.Is(err, errSnapshotObject):
+		detail.Field, detail.Expected, detail.Actual = "object_id", "requested_object", "different_object"
+	case errors.Is(err, errSnapshotVisibility):
+		detail.Field, detail.Expected, detail.Actual = "available_at_us", "at_or_before_as_of_us", "after_as_of_us"
+	case errors.Is(err, errSnapshotTime):
+		detail.Field, detail.Expected, detail.Actual = "observed_at_us", "at_or_before_snapshot_time", "after_snapshot_time"
+	default:
+		return ToolError("mcp_invalid_result")
+	}
+	detail.Column = r.snapshotColumn(detail.Field)
+	return errors.Join(ToolError("mcp_invalid_result"), detail)
+}
+
+func (r *Reader) snapshotColumn(field string) string {
+	if r.projection != nil {
+		if key := r.projection.Envelope[field]; len(key) > 0 {
+			return key.String()
+		}
+		if key := r.projection.Fields[field]; len(key) > 0 {
+			return r.projection.Records.String() + "." + key.String()
+		}
+	}
+	if field == "object_id" || field == "observation" {
+		return field
+	}
+	return "observation." + field
 }
 
 func (wire snapshotEnvelope) decode(q source.SnapshotQuery, history bool) (source.Snapshot, error) {
@@ -57,7 +117,7 @@ func (wire snapshotEnvelope) decode(q source.SnapshotQuery, history bool) (sourc
 
 func validateSnapshot(q source.SnapshotQuery, got source.Snapshot) error {
 	if got.ObjectID != q.ObjectID {
-		return errors.New("snapshot object mismatch")
+		return errSnapshotObject
 	}
 	o := got.Observation
 	if o == nil {
@@ -67,7 +127,7 @@ func validateSnapshot(q source.SnapshotQuery, got source.Snapshot) error {
 		return err
 	}
 	if *o.Available > q.AsOfUS {
-		return errors.New("invalid snapshot evidence")
+		return errSnapshotVisibility
 	}
 	return validateSnapshotTime(q, o.Observed)
 }
@@ -95,7 +155,7 @@ func validateSnapshotTime(q source.SnapshotQuery, observed *int64) error {
 		cutoff = *q.AtUS
 	}
 	if observed != nil && *observed > cutoff {
-		return errors.New("snapshot exceeds historical time")
+		return errSnapshotTime
 	}
 	return nil
 }

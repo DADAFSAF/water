@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/DADAFSAF/water/internal/source"
 )
@@ -68,7 +70,7 @@ func TestCancelledReadDoesNotRequestNextPage(t *testing.T) {
 		return source.Page{Snapshot: "same", Next: "next", Coverage: source.Coverage{Complete: &complete}}, nil
 	})
 	pages, err := ReadObservationPages(ctx, reader, source.Query{}, 3)
-	if !errors.Is(err, context.Canceled) || calls != 1 || pages.Count != 1 {
+	if !errors.Is(err, context.Canceled) || calls != 1 || pages.Count != 0 || pages.Page != nil {
 		t.Fatal(calls, pages, err)
 	}
 	_, err = ReadObservationPages(ctx, reader, source.Query{}, 3)
@@ -144,4 +146,40 @@ func TestElapsedCoverageAcrossPages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestElapsedLateSuccessfulPage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		complete := true
+		for _, late := range []int{1, 2, 3} {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+			calls := 0
+			reader := pageReader(func(ctx context.Context, q source.Query) (source.Page, error) {
+				calls++
+				p := source.Page{ObjectID: "id", Existence: "present", Snapshot: "fixed", Coverage: source.Coverage{Complete: &complete}, Items: []source.Record{{ID: "event", Revision: calls}}}
+				if calls == late {
+					<-ctx.Done()
+				} else {
+					p.Next = q.Cursor + "x"
+				}
+				return p, nil
+			})
+			got, err := ReadObservationPages(ctx, reader, source.Query{}, 3)
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) || calls != late || got.Count != late-1 {
+				t.Fatal(late, calls, got, err)
+			}
+			if late == 1 && got.Page != nil || late > 1 && (got.Page == nil || len(got.Page.Items) != late-1 || got.Page.Next == "") {
+				t.Fatal(late, got)
+			}
+			calls = 0
+			recovered, err := ReadObservationPages(t.Context(), pageReader(func(context.Context, source.Query) (source.Page, error) {
+				calls++
+				return source.Page{ObjectID: "id", Snapshot: "fresh", Coverage: source.Coverage{Complete: &complete}}, nil
+			}), source.Query{}, 3)
+			if err != nil || calls != 1 || recovered.Count != 1 || recovered.Page.Snapshot != "fresh" {
+				t.Fatal(recovered, err)
+			}
+		}
+	})
 }

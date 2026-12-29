@@ -47,7 +47,7 @@ func NewHistory(db SnapshotDB, raw string) (*task.History, error) {
 		return nil, err
 	}
 	history := &task.History{Client: cfg.Client, Scope: cfg.Binding.ProjectID, Publication: cfg.Publication, Dataset: cfg.Binding.Dataset,
-		CheckAccess:   func(ctx context.Context) bool { return cfg.canRead(ctx, db) },
+		CheckAccess:   func(ctx context.Context) error { return cfg.canRead(ctx, db) },
 		BindingDigest: fmt.Sprintf("sha256:%x", sha256.Sum256(data)),
 		Read: func(ctx context.Context, keys, values []string, cut int64) ([]task.Change, error) {
 			return cfg.read(ctx, db, keys, values, cut)
@@ -62,10 +62,10 @@ func NewHistory(db SnapshotDB, raw string) (*task.History, error) {
 
 // Cache access requires relation-level SELECT. Row-filtered sources cannot
 // authorize a historical snapshot from a table privilege alone.
-func (c historyConfig) canRead(ctx context.Context, db SnapshotDB) bool {
+func (c historyConfig) canRead(ctx context.Context, db SnapshotDB) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return false
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	const check = `SELECT pg_catalog.has_schema_privilege(n.oid,'USAGE')
@@ -79,7 +79,13 @@ func (c historyConfig) canRead(ctx context.Context, db SnapshotDB) bool {
 		err = tx.QueryRowContext(ctx, check, c.Binding.Schema, c.CoverageRelation).Scan(&allowed)
 	}
 
-	return err == nil && allowed && tx.Commit() == nil
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !allowed) {
+		return task.ErrUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (c historyConfig) valid() bool {

@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"regexp"
@@ -14,11 +15,16 @@ import (
 	"github.com/DADAFSAF/water/internal/source/elasticsearch"
 	"github.com/DADAFSAF/water/internal/source/httpobs"
 	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
+	"github.com/DADAFSAF/water/internal/source/registry"
 )
+
+var errSourceRegistration = fmt.Errorf("%w: no matching source registration for this project, resource and contract", catalog.ErrInvalidBinding)
 
 // BindingStore manages project-bound drafts and their published HTTP sources.
 type BindingStore interface {
-	ReleaseHistory(context.Context, string, string, string, int) ([]catalog.Release, error)
+	PublicationBindings(context.Context, string, string, int64) (catalog.BoundDraft, error)
+	ReadSourceBinding(context.Context, string, string, string) (catalog.PublishedSourceBinding, error)
+	ListReleases(context.Context, string, string, catalog.ReleaseFilter) ([]catalog.Release, error)
 	ReadRelease(context.Context, string, string, string) (catalog.ReleaseSnapshot, error)
 	ReadProjectDraft(context.Context, string, string) (catalog.ProjectDraft, error)
 	SaveProjectDraft(context.Context, string, string, []byte, int64, catalog.BoundDraft) (string, error)
@@ -71,7 +77,14 @@ func (d Directory) saveProjectDraft(w http.ResponseWriter, r *http.Request) {
 		Datasets []catalog.DatasetBinding `json:"datasets"`
 	}
 	code := r.PathValue("code")
-	if !draftCode.MatchString(code) || !decodeWithNulls(w, r, &input, catalog.BindingNull) || input.Revision == nil ||
+	if !draftCode.MatchString(code) {
+		fail(w, r, "invalid project draft", 400)
+		return
+	}
+	if !decodeDraft(w, r, &input) {
+		return
+	}
+	if input.Revision == nil ||
 		*input.Revision < 0 || *input.Revision == math.MaxInt64 || len(input.YAML) == 0 || len(input.YAML) > 16384 {
 		fail(w, r, "invalid project draft", 400)
 		return
@@ -80,11 +93,10 @@ func (d Directory) saveProjectDraft(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	project := r.PathValue("project")
 	bound := catalog.BoundDraft{Scope: project, HTTP: input.HTTP, Elapsed: input.Elapsed, Datasets: input.Datasets}
-	if err := bound.Validate(); err != nil {
-		bindingFailure(w, r, err)
+	if !validDraftBindings(w, r, bound) {
 		return
 	}
-	if !d.requireProject(ctx, w, r, project) {
+	if !d.requireProject(ctx, w, r, project) || interfaceFailure(w, r, d.draftGate(ctx, bound)) || !d.checkDraftOperations(w, r, bound) {
 		return
 	}
 	id, err := d.Bindings.SaveProjectDraft(ctx, r.PathValue("client"), code, []byte(input.YAML), *input.Revision, bound)
@@ -94,12 +106,12 @@ func (d Directory) saveProjectDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d Directory) requireProject(ctx context.Context, w http.ResponseWriter, r *http.Request, project string) bool {
-	exists, err := d.ProjectExists(ctx, project)
+	exists, err := d.projectIdentity(ctx, project)
 	switch {
 	case err != nil:
-		fail(w, r, "project lookup unavailable", 503)
+		identityFailure(w, r, err)
 	case !exists:
-		fail(w, r, "project not found", 404)
+		respondFailure(w, r, 404, "project_not_found", "项目不存在", "project not found")
 	default:
 		return true
 	}
@@ -119,13 +131,17 @@ func (d Directory) publishProjectDraft(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid publication request", 400)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), releaseChecks)
 	defer cancel()
 	project := r.PathValue("project")
 	if !d.requireProject(ctx, w, r, project) {
 		return
 	}
-	id, err := d.Bindings.SwitchProjectDraft(ctx, catalog.Change{Definition: definition, Scope: project,
+	gate := d.publicationGate(ctx, project, definition, input.Revision)
+	if d.ObservationSources.HasTools() && bindingFailure(w, r, gate) {
+		return
+	}
+	id, err := d.switchChecked(r.Context(), ctx, catalog.Change{InterfaceError: gate, Definition: definition, Scope: project,
 		Actor: r.PathValue("client"), RequestID: input.RequestID, Revision: input.Revision, ExpectedPublication: input.Expected})
 	if !bindingFailure(w, r, err) {
 		writeRun(w, 201, map[string]string{"publication_id": id})
@@ -173,7 +189,12 @@ func writeDrift(w http.ResponseWriter, r *http.Request, err error, status int, m
 	if !errors.As(err, &drift) {
 		return false
 	}
+	var tool httpobs.ToolError
+	isTool := errors.As(err, &tool)
 	if r.Header.Get("Accept") != "application/json" {
+		if isTool {
+			return toolFailure(w, r, err)
+		}
 		fail(w, r, drift.Error(), status)
 		return true
 	}
@@ -183,31 +204,72 @@ func writeDrift(w http.ResponseWriter, r *http.Request, err error, status int, m
 		detail.Dataset = r.PathValue("dataset")
 		detail.Metric = metric
 	}
-	writeRun(w, status, map[string]any{"code": "field_drift", "status": status, "message": drift.Error(), "drift": detail})
+	code, message := "field_drift", drift.Error()
+	if isTool {
+		code, message = string(tool), toolMessage(tool)
+	}
+	writeRun(w, status, map[string]any{"code": code, "status": status, "message": message, "drift": detail})
 	return true
 }
 
 func bindingFailure(w http.ResponseWriter, r *http.Request, err error) bool {
+	var issue *catalog.ProjectionIssue
+	var state *stateSourceIssue
 	switch {
+	case errors.Is(err, catalog.ErrPublicationUnconfirmed):
+		codedFailure(w, r, 503, "publication_unconfirmed", "commit outcome unknown, check history by request_id before retrying")
+	case errors.As(err, &state):
+		writeRejectedOperation(w, r, state.dataset, state.Decision)
+	case errors.As(err, &issue):
+		writeRejectedOperation(w, r, issue.Dataset, registry.Decision{Code: "mapping_invalid", Field: issue.Field, Message: "请检查必填映射、路径及重复字段 " + issue.Field})
 	case err == nil:
 		return false
-	case fieldFailure(w, r, err):
+	case interfaceFailure(w, r, err), fieldFailure(w, r, err):
 		return true
 	case errors.Is(err, httpobs.ErrUnconfigured), errors.Is(err, elasticsearch.ErrUnconfigured), errors.Is(err, pgsource.ErrAggregateUnconfigured):
 		const msg = "source is not registered for this binding"
 		respondFailure(w, r, 503, "source_unconfigured", msg, msg)
 	case errors.Is(err, catalog.ErrConflict):
-		fail(w, r, "draft or publication changed", 409)
+		codedFailure(w, r, 409, "publication_conflict", "draft or publication changed")
 	case errors.Is(err, catalog.ErrBindingNotFound), errors.Is(err, catalog.ErrProjectDraftNotFound):
-		fail(w, r, "project record not found", 404)
+		codedFailure(w, r, 404, "catalog_record_not_found", "project record not found")
+	case errors.Is(err, registry.ErrMemberUnsupported):
+		unsupportedOperation(w, r, registry.ErrMemberUnsupported)
 	case errors.Is(err, source.ErrObservationUnsupported):
-		fail(w, r, "source does not support observation reads", 422)
-	case errors.Is(err, catalog.ErrProjectMapping):
-		fail(w, r, "missing or ambiguous project mapping", 422)
-	case errors.Is(err, catalog.ErrInvalidBinding), errors.Is(err, catalog.ErrInvalidProjectDraft):
-		fail(w, r, "invalid draft or binding", 422)
+		unsupportedOperation(w, r, source.ErrObservationUnsupported)
+	case errors.Is(err, catalog.ErrProjectMapping), errors.Is(err, catalog.ErrInvalidBinding):
+		bindingDiagnostic(w, r, err)
+	case errors.Is(err, catalog.ErrInvalidProjectDraft):
+		codedFailure(w, r, 422, "draft_invalid", "invalid draft or binding")
 	default:
-		fail(w, r, "source catalog unavailable", 503)
+		catalogFailure(w, r, err)
 	}
 	return true
+}
+
+func bindingDiagnostic(w http.ResponseWriter, r *http.Request, err error) {
+	var restriction *catalog.ElapsedRestriction
+	if errors.As(err, &restriction) {
+		writeCapabilityFailure(w, r, restriction.Dataset, err)
+		return
+	}
+	var code, msg string
+	switch {
+	case errors.Is(err, catalog.ErrProjectMapping):
+		code, msg = "source_project_mapping", catalog.ErrProjectMapping.Error()
+	case errors.Is(err, catalog.ErrUnknownAdapter):
+		code, msg = "source_adapter_unknown", "unknown source adapter"
+	case errors.Is(err, catalog.ErrDuplicateDataset):
+		code, msg = "duplicate_dataset", "duplicate dataset binding"
+	case errors.Is(err, catalog.ErrBindingIntegrity):
+		code, msg = "binding_integrity_failed", "published binding set or digest mismatch"
+	case errors.Is(err, catalog.ErrAdapterConfig):
+		code, msg = "source_config_invalid", "invalid adapter configuration"
+	case errors.Is(err, errSourceRegistration):
+		code, msg = "source_registration_mismatch", errSourceRegistration.Error()
+	default:
+		fail(w, r, "invalid draft or binding", 422)
+		return
+	}
+	respondFailure(w, r, 422, code, msg, msg)
 }

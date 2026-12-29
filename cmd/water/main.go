@@ -20,7 +20,10 @@ import (
 )
 
 const usage = `water contract | catalog PROJECT [BEFORE] [--limit N] | model {show|import|preview|publish} PROJECT CODE_OR_ID
-water model history PROJECT DEFINITION [BEFORE] | model inspect PROJECT DEFINITION PUBLICATION
+water model capabilities PROJECT | model published-capabilities PROJECT PUBLICATION
+water diagnose PROJECT PUBLICATION DATASET < observation.json
+water model preview-observations PROJECT CODE DATASET
+water model history PROJECT DEFINITION [BEFORE] [--request-id ID] | model inspect PROJECT DEFINITION PUBLICATION
 water model rollback PROJECT DEFINITION
 water endpoints {preview|import} PROJECT MODULE FROM_US [TO_US] < openapi.yaml
 water template {generate|preview} PROJECT
@@ -56,6 +59,13 @@ func endpoint(base string) (string, error) {
 }
 
 func execute(args []string, base, token string, in io.Reader, out, diagnostic io.Writer) error {
+	if len(args) > 0 && args[0] == "diagnose" {
+		return diagnose(args[1:], base, token, in, out, diagnostic)
+	}
+	return executeOperation(args, base, token, in, out, diagnostic)
+}
+
+func executeOperation(args []string, base, token string, in io.Reader, out, diagnostic io.Writer) error {
 	key, args, err := taskKey(args)
 	if err != nil {
 		return err

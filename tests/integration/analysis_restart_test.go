@@ -64,7 +64,7 @@ func newAnalysisFixture(t *testing.T, store postgres.Store, read http.HandlerFun
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /infra/api/project-registrations/demo", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"project_id":"demo"}`))
+		_, _ = w.Write([]byte(`{"project_id":"demo","category_codes":[]}`))
 	})
 	mux.HandleFunc("GET /read", read)
 	server := httptest.NewServer(mux)

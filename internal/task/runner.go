@@ -28,7 +28,7 @@ type Grant struct {
 }
 
 // Authorize must check current access; a run ID never confers access.
-type Authorize func(context.Context, Grant) bool
+type Authorize func(context.Context, Grant) error
 
 // Status represents an in-memory task's state.
 type Status string
@@ -109,8 +109,8 @@ func (r *Runner) Submit(ctx context.Context, client, key string, src Source, in 
 	if err != nil {
 		return "", err
 	}
-	if !r.allow(ctx, e.grant) {
-		return "", ErrUnavailable
+	if err := r.allow(ctx, e.grant); err != nil {
+		return "", err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -243,8 +243,11 @@ func (r *Runner) access(ctx context.Context, client, scope, id string, cancel bo
 	r.mu.Lock()
 	e := r.byID[id]
 	r.mu.Unlock()
-	if e == nil || e.key.client != client || e.key.scope != scope || !r.allow(ctx, e.grant) {
+	if e == nil || e.key.client != client || e.key.scope != scope {
 		return Snapshot{}, ErrUnavailable
+	}
+	if err := r.allow(ctx, e.grant); err != nil {
+		return Snapshot{}, err
 	}
 	r.mu.Lock()
 	if ctx.Err() != nil || r.closed || r.byID[id] != e || r.expire(e) {
@@ -319,8 +322,14 @@ func (r *Runner) compute(e *entry, data []byte, h *History) Snapshot {
 	if json.Unmarshal(data, &snap) != nil {
 		return Snapshot{State: Failed, Problem: &Problem{Code: "invalid_input"}}
 	}
-	if !r.allow(e.ctx, e.grant) {
-		return Snapshot{State: Failed, Problem: &Problem{Code: "access_denied"}}
+	if err := r.allow(e.ctx, e.grant); err != nil {
+		code := "run_access_unavailable"
+		if errors.Is(err, ErrUnavailable) {
+			code = "access_denied"
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			code = "run_access_timeout"
+		}
+		return Snapshot{State: Failed, Problem: &Problem{Code: code}}
 	}
 	src := Source{Scope: e.grant.Scope, Publication: e.grant.Publication, Definition: snap.Definition, History: h}
 	out, problem := Run(e.ctx, src, snap.Input, r.engine)

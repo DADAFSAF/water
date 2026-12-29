@@ -30,7 +30,7 @@ func setRevisionPages(page map[string]any, id, cursor string, rows []map[string]
 	case "page-retract":
 		rows[0]["retracted"] = true
 	case "page-conflict":
-		page["items"] = append(rows, map[string]any{"record_id": "v1", "object_id": id, "revision": 1, "occurred_at_us": 16, "available_at_us": 18})
+		page["items"] = append(rows, map[string]any{"record_id": "v1", "object_id": id, "revision": 1, "occurred_at_us": 16, "available_at_us": 18, "retracted": false})
 	case "page-watermark":
 		coverage["watermark_us"] = 0
 	case "page-null":

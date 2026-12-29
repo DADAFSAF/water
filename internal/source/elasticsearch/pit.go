@@ -161,7 +161,7 @@ func (r Reader) readPIT(ctx context.Context, q source.Query) (source.Page, error
 		progress := *state.progress
 		page.ObservedMax = &progress
 	}
-	if page.Next != "" {
+	if page.Next != "" && !q.SinglePage {
 		page.Next, err = r.saveNext(state, page, result)
 		if err != nil {
 			return source.Page{}, err

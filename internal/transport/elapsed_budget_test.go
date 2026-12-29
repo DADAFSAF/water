@@ -19,13 +19,13 @@ type delayedBinding struct {
 	calls atomic.Int32
 }
 
-func (s *delayedBinding) ReadHTTPBinding(ctx context.Context, _, _, dataset string) (catalog.PublishedHTTPBinding, error) {
+func (s *delayedBinding) ReadSourceBinding(ctx context.Context, _, _, dataset string) (catalog.PublishedSourceBinding, error) {
 	s.calls.Add(1)
 	if dataset == "end" {
 		<-ctx.Done()
-		return catalog.PublishedHTTPBinding{}, ctx.Err()
+		return catalog.PublishedSourceBinding{}, ctx.Err()
 	}
-	return catalog.PublishedHTTPBinding{ID: "start-binding"}, nil
+	return catalog.PublishedSourceBinding{ID: "start-binding", SourceBinding: catalog.SourceBinding{Dataset: "start"}}, nil
 }
 
 func TestElapsedBindingTimeoutPreservesOtherSide(t *testing.T) {
@@ -35,14 +35,19 @@ func TestElapsedBindingTimeoutPreservesOtherSide(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), budget.Query)
 		defer cancel()
 		var calls atomic.Int32
-		load := func(side elapsedSide, _ catalog.HTTPBinding) elapsedSide {
+		load := func(side elapsedSide, _ catalog.SourceBinding) elapsedSide {
 			calls.Add(1)
 			side.Pages = 1
 			side.Page = &source.Page{ObjectID: "object"}
 			return side
 		}
 		read := func(dataset string) elapsedSide {
-			return d.readElapsedSide(ctx, "demo", "pub", dataset, source.Query{}, load)
+			return readElapsedSide(ctx, dataset, func(name string) (catalog.PublishedSourceBinding, error) {
+				if ctx.Err() != nil {
+					return catalog.PublishedSourceBinding{}, ctx.Err()
+				}
+				return d.Bindings.ReadSourceBinding(ctx, "demo", "pub", name)
+			}, load)
 		}
 		start := time.Now()
 		result := evaluateElapsed(catalog.ElapsedSpec{Start: "start", End: "end"}, source.Query{ObjectID: "object"}, read)
@@ -95,11 +100,11 @@ func TestElapsedReadClassificationAfterSharedDeadline(t *testing.T) {
 
 type bindingCompletedAtDeadline struct{ BindingStore }
 
-func (bindingCompletedAtDeadline) ReadHTTPBinding(ctx context.Context, _, _, _ string) (catalog.PublishedHTTPBinding, error) {
+func (bindingCompletedAtDeadline) ReadSourceBinding(ctx context.Context, _, _, _ string) (catalog.PublishedSourceBinding, error) {
 	<-ctx.Done()
-	return catalog.PublishedHTTPBinding{
+	return catalog.PublishedSourceBinding{
 		ID: "bound-id", Digest: "bound-digest",
-		HTTPBinding: catalog.HTTPBinding{Service: "mall", Contract: "v1"},
+		SourceBinding: catalog.SourceBinding{Adapter: "http", Dataset: "receipt", SourceRef: "mall", Version: "v1"},
 	}, nil
 }
 
@@ -108,7 +113,9 @@ func TestElapsedBindingEvidenceAtDeadline(t *testing.T) {
 		d := Directory{Bindings: bindingCompletedAtDeadline{}}
 		ctx, cancel := context.WithTimeout(t.Context(), budget.Query)
 		defer cancel()
-		side := d.readElapsedSide(ctx, "demo", "pub", "receipt", source.Query{}, func(side elapsedSide, _ catalog.HTTPBinding) elapsedSide {
+		side := readElapsedSide(ctx, "receipt", func(name string) (catalog.PublishedSourceBinding, error) {
+			return d.Bindings.ReadSourceBinding(ctx, "demo", "pub", name)
+		}, func(side elapsedSide, _ catalog.SourceBinding) elapsedSide {
 			t.Fatal("source read started after the deadline")
 			return side
 		})
@@ -121,15 +128,25 @@ func TestElapsedBindingEvidenceAtDeadline(t *testing.T) {
 
 type pgBindingAtDeadline struct{ BindingStore }
 
-func (pgBindingAtDeadline) ReadHTTPBinding(context.Context, string, string, string) (catalog.PublishedHTTPBinding, error) {
-	return catalog.PublishedHTTPBinding{}, source.ErrObservationUnsupported
+func TestInterruptedToolBindingEvidence(t *testing.T) {
+	b, err := (catalog.HTTPBinding{Dataset: "end", Service: "audit", Path: "/mcp-tools/producer/events", Contract: "v1"}).SourceBinding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	got := readElapsedSide(ctx, "end", func(string) (catalog.PublishedSourceBinding, error) {
+		cancel()
+		return catalog.PublishedSourceBinding{ID: "id", Digest: "digest", SourceBinding: b}, nil
+	}, nil)
+	if got.Adapter != "mcp" || got.Reason != "source_timeout" || got.Binding != "id" || got.Digest != "digest" || got.Page != nil {
+		t.Fatal(got)
+	}
 }
 
-func (pgBindingAtDeadline) ReadDatasetBinding(ctx context.Context, _, _, _ string) (catalog.PublishedDatasetBinding, error) {
+func (pgBindingAtDeadline) ReadSourceBinding(ctx context.Context, _, _, dataset string) (catalog.PublishedSourceBinding, error) {
 	<-ctx.Done()
-	var b catalog.PublishedDatasetBinding
-	b.ID, b.Digest, b.Source, b.Version = "id", "digest", "events", "v1"
-	return b, nil
+	return catalog.PublishedSourceBinding{ID: "id", Digest: "digest", SourceBinding: catalog.SourceBinding{Dataset: dataset, Adapter: "postgres", SourceRef: "events", Version: "v1"}}, nil
 }
 
 func TestPGElapsedBudgetAfterBinding(t *testing.T) {
@@ -137,9 +154,30 @@ func TestPGElapsedBudgetAfterBinding(t *testing.T) {
 		d := Directory{Bindings: pgBindingAtDeadline{}}
 		ctx, cancel := context.WithTimeout(t.Context(), budget.Query)
 		defer cancel()
-		got := d.readElapsedSide(ctx, "demo", "pub", "start", source.Query{}, nil)
+		got := readElapsedSide(ctx, "start", func(name string) (catalog.PublishedSourceBinding, error) {
+			return d.Bindings.ReadSourceBinding(ctx, "demo", "pub", name)
+		}, nil)
 		if got.Reason != "source_timeout" || got.Adapter != "postgres" || got.Binding != "id" || got.Digest != "digest" || got.Service != "events" || got.Contract != "v1" || got.Page != nil {
 			t.Fatal(got)
 		}
 	})
+}
+
+func TestElapsedBindingIntegrityBeforeRead(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{catalog.ErrBindingIntegrity, "binding_integrity_failed"},
+		{nil, "binding_integrity_failed"},
+		{catalog.ErrBindingNotFound, "binding_unavailable"},
+		{context.DeadlineExceeded, "source_timeout"},
+	} {
+		side := readElapsedSide(t.Context(), "start", func(string) (catalog.PublishedSourceBinding, error) {
+			return catalog.PublishedSourceBinding{ID: "other", SourceBinding: catalog.SourceBinding{Dataset: "end"}}, tc.err
+		}, func(elapsedSide, catalog.SourceBinding) elapsedSide { t.Fatal("unexpected read"); return elapsedSide{} })
+		if side.Reason != tc.want || side.Binding != "" || side.Page != nil {
+			t.Fatal(tc, side)
+		}
+	}
 }

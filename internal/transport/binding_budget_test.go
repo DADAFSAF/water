@@ -47,6 +47,11 @@ func (p *bindingDeadlineProbe) ReadDatasetBinding(ctx context.Context, _, _, dat
 	return catalog.PublishedDatasetBinding{}, fmt.Errorf("dataset binding: %w", ctx.Err())
 }
 
+func (p *bindingDeadlineProbe) ReadSourceBinding(ctx context.Context, project, pub, dataset string) (catalog.PublishedSourceBinding, error) {
+	_, err := p.ReadDatasetBinding(ctx, project, pub, dataset)
+	return catalog.PublishedSourceBinding{}, err
+}
+
 func TestQueryBindingDeadline(t *testing.T) {
 	reg, err := httpobs.NewRegistry(`[{"scope":"P","service":"unused","contract":"v1","url":"http://127.0.0.1:1/events"}]`)
 	if err != nil {
@@ -59,10 +64,10 @@ func TestQueryBindingDeadline(t *testing.T) {
 		path, body string
 		reads      int
 	}{
-		{current + "/observations/events", observation, 0},
+		{current + "/observations/events", observation, 1},
 		{pub + "/observations/search", observation, 1},
-		{pub + "/observations/late", observation, 0},
-		{pub + "/snapshots/events", `{"object_id":"x"}`, 0},
+		{pub + "/observations/late", observation, 1},
+		{pub + "/snapshots/events", `{"object_id":"x"}`, 1},
 		{pub + "/member-sums/events", `{"group_id":"g","membership_at_us":1,"sample_at_us":1,"as_of_us":2}`, 0},
 		{current + "/counts/events", `{"start_us":0,"end_us":10}`, 1},
 		{pub + "/counts/completed", `{"start_us":0,"end_us":10,"as_of_us":11}`, 1},

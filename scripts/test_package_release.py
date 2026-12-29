@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -11,6 +12,43 @@ from pathlib import Path
 from unittest.mock import patch
 
 import package_release as release
+
+
+class DependencyTest(unittest.TestCase):
+    def test_retry_only_timeouts(self) -> None:
+        timeout = subprocess.TimeoutExpired("go", 90)
+        ok = subprocess.CompletedProcess(["go"], 0, stderr=b"")
+        with patch.object(release.subprocess, "run", side_effect=[timeout, ok]) as run:
+            env = release.prepare_dependencies("go", "amd64")
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(env["GOPROXY"], "off")
+            self.assertEqual(env["GONOPROXY"], "none")
+            self.assertEqual(env["GOWORK"], "off")
+            self.assertIn("github.com/DADAFSAF/yxqdlkaf-sdk", env["GOPRIVATE"])
+
+    def test_failure_before_publication(self) -> None:
+        for diagnostic, code, calls in [
+            (b"i/o timeout", "release_dependency_timeout", 2),
+            (
+                b"github.com/DADAFSAF/yi authentication failed: secret",
+                "release_private_module_access_failed",
+                1,
+            ),
+            (b"checksum mismatch", "release_dependency_resolution_failed", 1),
+        ]:
+            fail = subprocess.CompletedProcess(["go"], 1, stderr=diagnostic)
+            with (
+                self.subTest(code=code),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(release, "ROOT", Path(tmp)),
+                patch.object(release, "git", side_effect=["", "a" * 40]),
+                patch.object(release.shutil, "which", return_value="go"),
+                patch.object(release.subprocess, "run", return_value=fail) as run,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "^" + code + "$"):
+                    release.build("amd64")
+                self.assertEqual(run.call_count, calls)
+                self.assertEqual(list((Path(tmp) / "artifacts/release").iterdir()), [])
 
 
 class ReleaseTest(unittest.TestCase):
@@ -28,6 +66,9 @@ class ReleaseTest(unittest.TestCase):
             )
         )
         self.enterContext(patch.object(release.shutil, "which", return_value="go"))
+        self.enterContext(
+            patch.object(release, "prepare_dependencies", return_value={})
+        )
         self.compiler = self.enterContext(
             patch.object(release.subprocess, "run", side_effect=self.compile)
         )

@@ -7,6 +7,8 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 [实施方案与验收清单](doc/knowledge/业务语义与分析平台设计.md) · [设计对话原文](doc/records/水的设计与命名-对话原文.md) · [开发约定](AGENTS.md)
 
+[第二次升级施工批次 U01～U07](doc/knowledge/业务语义与分析平台设计.md#upgrade-2-batches) · [设计决定与交付依赖](doc/docs/second-upgrade/README.md#upgrade-order) · [跨仓 TODO](doc/TODO.md)。U01 来源注册与旧绑定兼容已通过定向验证。[草稿单数据集试读](doc/external/README.md#draft-observations)支持 HTTP 与 CLI，命令为 `water model preview-observations PROJECT CODE DATASET`。[U02](doc/knowledge/业务语义与分析平台设计.md#upgrade-2-u02) 共用读取、来源能力检查和合同测试已通过离线定向验证，隔离 ES 实例的默认快照分页与兼容分页复验均通过。
+
 [对外接入指南](doc/external/README.md) · [公共类型与字段字典](doc/external/models.md) · [OpenAPI 3.1](doc/external/openapi.json)
 
 历史轨迹查询失败时，按[错误码与事件位置](doc/external/README.md#历史轨迹诊断)定位原始输入。CLI 在标准错误中输出请求编号和诊断。
@@ -27,7 +29,7 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 ## 当前能运行什么
 
-仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。已支持只读 HTTP 时间线查询。演化任务可选用[服务端绑定的 PostgreSQL 来源](doc/external/README.md#evolution-source)。[Water CLI](doc/external/clients.md#water-cli) 已接入[接口批量登记与冲突预览](doc/external/clients.md#openapi-接口批量登记)、定义、[发布历史与回退](doc/external/clients.md#发布历史与回退)、[范围统计与事实下钻](doc/external/clients.md#范围统计与事实下钻)、查询、分析与演化任务。通用外部查询及 MCP 尚待交付。工作台的对象快照、[轨迹分页与覆盖缺口](doc/knowledge/业务语义与分析平台设计.md#m05-6)和原始观测已用样本通过本地验收，实际业务来源仍需联调。
+仓库处于内核和元数据存储的开发阶段。可直接运行 Go 测试和隔离 PostgreSQL 集成测试。已支持只读 HTTP 时间线查询。演化任务可选用[服务端绑定的 PostgreSQL 来源](doc/external/README.md#evolution-source)。[Water CLI](doc/external/clients.md#water-cli) 已接入[接口批量登记与冲突预览](doc/external/clients.md#openapi-接口批量登记)、定义、[发布历史与回退](doc/external/clients.md#发布历史与回退)、[范围统计与事实下钻](doc/external/clients.md#范围统计与事实下钻)、查询、分析与演化任务。标准 `waterd` 已编入固定版本的公共 Go MCP SDK。未配置 `WATER_MCP_SOURCES` 时保持关闭。[U04 只读观测与快照](doc/external/README.md#mcp-read)已通过离线定向验证，真实网关转发待验。使用 [Isolation 模式](scripts/water-mcp.ps1)可单独复核停用 MCP 和重新启用后各来源的读取结果。工作台的对象快照、[轨迹分页与覆盖缺口](doc/knowledge/业务语义与分析平台设计.md#m05-6)和原始观测已用样本通过本地验收，实际业务来源仍需联调。
 
 工作台「对象与度量」支持[按定义查询生效版和按发布复查](doc/external/clients.md#按定义查询耗时与指定发布复查)。CLI 可通过 `catalog PROJECT [BEFORE] [--limit N]` 逐页查找定义与发布。每次按定义查询由 Water 选定本次生效发布，下载和复查使用结果中的发布 ID。
 
@@ -65,7 +67,7 @@ Water 是用 Go 实现的通用语义与演化分析平台。它从有时间依�
 
 [关联记录](doc/knowledge/业务语义与分析平台设计.md#related-evidence-check)沿用所选趋势窗口和可知截止。工作台可单独查询日志、发布和实验，分别查看缺失项和已取得的证据。[历史观测与当前目录](doc/knowledge/业务语义与分析平台设计.md#m05-4)分开展示，点击来源接口编号可在新标签页核对现名。
 
-## 当前施工顺序
+## 首版施工与已有实现
 
 模块和接口目录迁移已接入初始化脚本，PostgreSQL 存储支持按项目登记、读取和改名。HTTP 目录已支持登记、分页查询、单条读取与改名，登记、改名和查询目录时校验 Infra 项目。配置 Infra 后，按项目取数前也核对登记，见[入口对账](doc/knowledge/业务语义与分析平台设计.md#44-入口对账)。来源绑定已可随定义发布并按历史发布读取。来源管理 HTTP 已支持保存草稿、发布和按发布读取绑定。已发布来源可以经过服务端地址登记主动读取单页观测。统计与模板筛选会核对目录归属。工作台可[生成、手改、预览并发布 PG 明细模板](doc/knowledge/业务语义与分析平台设计.md#m05-3)，在「PG 统计」或 [CLI](doc/external/clients.md#pg-模板结果) 按定义查询确认稿。PG、ES 支持共享和独占来源，见[项目隔离配置](doc/external/README.md#project-isolation)。已接入按发布读取两条观测并计算耗时的 HTTP 路径。[独立服务测试](tests/integration/elapsed_service_test.go)已用固定样本核对发布、缺失证据和重启后回读。之后使用实际商城只读契约对账，使 Water 能按已发布的配置主动读取商城只读观测，复算同一订单的支付至收货耗时并返回证据。正式 Console 以上述 HTTP 结果为联调基准。[核心能力施工核对](doc/knowledge/业务语义与分析平台设计.md#water-construction-status)
 
@@ -99,6 +101,12 @@ Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -Headers @{Auth
 ```
 
 就绪检查按启用的功能验证目录可读性，详见[探针范围](doc/external/README.md#readiness)。
+
+需要核实发布后的来源能否取数时，用 [water diagnose](doc/external/clients.md#diagnose) 读取一个已授权对象的观测页。仅在排障时运行，避免把实际来源读取加入高频探针。
+
+旧 PostgreSQL 连接串可保留 `gssencmode=disable`，驱动初始化时移除该兼容参数，其他 GSS 加密模式会报错。TLS 仍由原连接配置控制。升级前请核对[按请求编号查询发布历史的列级授权](doc/external/README.md#release-recovery)。
+
+构建机应能只读访问 Yi 和公共 MCP SDK。打包脚本先按目标架构解析依赖，每次最长 90 秒，超时重试一次。遇到 `release_private_module_access_failed` 检查私有仓库凭据，遇到 `release_dependency_timeout` 检查网络，其他解析失败检查模块和校验和。依赖就绪后离线构建。
 
 时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。单令牌对应一个受信任调用范围。多调用方使用 WATER_CLIENTS 替代 WATER_TOKEN 和 WATER_SCOPE，见[独立授权与客户端生成](doc/external/clients.md)。启动后通过 /docs 浏览接口，通过 /openapi.json 下载契约。
 
@@ -186,7 +194,7 @@ Windows 上将 PostgreSQL 的 `initdb`、`pg_ctl`、`createdb` 加入 PATH，在
 | [双客户端交替提交和滚动过期](doc/knowledge/业务语义与分析平台设计.md#evolution-mixed-rolling) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -Rolling` |
 | [双客户端并发重试和滚动过期](doc/knowledge/业务语义与分析平台设计.md#evolution-rolling-burst) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -RollingBurst` |
 | [Console 语义配置](tests/integration/console_configuration_smoke_test.go)、[演化网关与实例切换](tests/integration/console_gateway_smoke_test.go)和[三端对账](tests/integration/console_parity_smoke_test.go) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -ConsoleSmoke`，先将 `WATER_SMOKE_CONSOLE_ROOT` 指向 Console 的 `frontend` 目录 |
-| [真实 ES 分页和故障隔离](doc/knowledge/业务语义与分析平台设计.md#m04-2) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -ElasticSmoke`，按 M04.2 预置隔离索引和只读凭据 |
+| [真实 ES 分页和故障隔离](doc/knowledge/业务语义与分析平台设计.md#m04-2) | `powershell.exe -NoProfile -File ./scripts/test-catalog.ps1 -ElasticSmoke`，按 M04.2 预置隔离索引和只读凭据，复验默认 PIT 与兼容分页 |
 | [进程内存峰值](doc/knowledge/业务语义与分析平台设计.md#evolution-memory) | `pwsh -NoProfile -File ./scripts/measure-evolution-memory.ps1 -Burst 32`，改用 `-Burst 2` 对照 |
 | [多轮满载、过期和幂等键复用](doc/knowledge/业务语义与分析平台设计.md#evolution-memory-cycles) | `pwsh -NoProfile -File ./scripts/measure-evolution-memory.ps1 -Cycles 3` |
 | [单客户端大结果滚动过期](doc/knowledge/业务语义与分析平台设计.md#evolution-rolling) | `pwsh -NoProfile -File ./scripts/measure-evolution-memory.ps1 -Rolling` |
@@ -231,7 +239,7 @@ Water/
 
 [当前施工步骤与手算样本](doc/knowledge/业务语义与分析平台设计.md#hierarchy-steps) · [项目目录与规划边界](doc/knowledge/业务语义与分析平台设计.md#water-layout) · [内核依赖](doc/knowledge/业务语义与分析平台设计.md#core-dependencies) · [历史查询与 Yi 演化任务图](doc/knowledge/figures/water-yi-architecture.svg)
 
-首个层级模型按项目、模块、接口下钻。历史查询由 Water 读取事实与时态归属。演化任务经 `internal/adapter/yi` 调用 Yi，计算单对象的时间次序与变化接续。Yi 独立维护并发布 Go Module 版本。Water 在 `go.mod` 固定依赖，构建时将所用的 Yi 代码编入 `waterd`。Infra 只部署 Water。首次构建须具备 Yi 仓库读取权限，在构建进程的 `GOPRIVATE` 中包含 `github.com/DADAFSAF/yi`，避免向公共代理和校验服务请求私有模块。在 Water 根目录用 `go list -m github.com/DADAFSAF/yi` 查看构建选用的模块，用 `go version -m <waterd 文件路径>` 核对交付物实际链接的依赖。用 `go test -count=1 ./internal/adapter/yi` 对照 Water 可见记录与 Yi 接续结果。`waterd` 已接入[同步演化任务](doc/external/README.md#evolution)，成功响应附带数据、规则、算法版本及输入输出摘要。可由调用方[留存和重放](doc/external/README.md#evolution-replay)。原时间线查询保持独立。
+首个层级模型按项目、模块、接口下钻。历史查询由 Water 读取事实与时态归属。演化任务经 `internal/adapter/yi` 调用 Yi，计算单对象的时间次序与变化接续。Yi 独立维护并发布 Go Module 版本。Water 在 `go.mod` 固定依赖，构建时将所用的 Yi 代码编入 `waterd`。Infra 只部署 Water。首次构建须具备 Yi 与公共 SDK 仓库的读取权限，在构建进程的 `GOPRIVATE` 中包含 `github.com/DADAFSAF/yi,github.com/DADAFSAF/yxqdlkaf-sdk`，避免向公共代理和校验服务请求私有模块。[CI](.github/workflows/go.yml) 在依赖下载步骤使用 `STACK_READ_TOKEN`，需授予这两个仓库的只读权限。在 Water 根目录用 `go list -m github.com/DADAFSAF/yi` 查看构建选用的模块，用 `go version -m <waterd 文件路径>` 核对交付物实际链接的依赖。用 `go test -count=1 ./internal/adapter/yi` 对照 Water 可见记录与 Yi 接续结果。`waterd` 已接入[同步演化任务](doc/external/README.md#evolution)，成功响应附带数据、规则、算法版本及输入输出摘要。可由调用方[留存和重放](doc/external/README.md#evolution-replay)。原时间线查询保持独立。
 
 内核按依赖划分为 K0 公共值、K1 语义与观测契约、K2 轨迹与度量、K3 数学分析。高层可引用低层。具体包归属和变更检查见 [AGENTS.md](AGENTS.md)。
 

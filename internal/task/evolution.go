@@ -75,7 +75,7 @@ var ErrInvalidTrackCoverage = errors.New("invalid or ambiguous track coverage")
 
 // History binds a trusted reader to one client, publication and project.
 type History struct {
-	CheckAccess                                        func(context.Context) bool
+	CheckAccess                                        func(context.Context) error
 	Client, Scope, Publication, Dataset, BindingDigest string
 	Read                                               func(context.Context, []string, []string, int64) ([]Change, error)
 	ReadSnapshot                                       func(context.Context, []string, Request) ([]Change, *TrackCoverage, error)

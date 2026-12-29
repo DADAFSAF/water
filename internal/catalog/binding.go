@@ -27,12 +27,13 @@ var ErrProjectDraftNotFound = errors.New("project draft not found")
 
 // HTTPBinding identifies the configured service, read-only resource and contract for one dataset.
 type HTTPBinding struct {
-	Dataset   string         `json:"dataset"`
-	Service   string         `json:"service"`
-	Path      string         `json:"path"`
-	Contract  string         `json:"contract"`
-	MemberSum *MemberSumSpec `json:"member_sum,omitempty"`
-	Analysis  *workflow.Plan `json:"analysis,omitempty"`
+	Projection *Projection    `json:"projection,omitempty"`
+	Dataset    string         `json:"dataset"`
+	Service    string         `json:"service"`
+	Path       string         `json:"path"`
+	Contract   string         `json:"contract"`
+	MemberSum  *MemberSumSpec `json:"member_sum,omitempty"`
+	Analysis   *workflow.Plan `json:"analysis,omitempty"`
 }
 
 // MemberSumSpec declares the one additive quantity provided by this HTTP dataset.
@@ -92,18 +93,33 @@ func (d BoundDraft) Validate() error {
 	}
 	seen := make(map[string]bool, total)
 	for _, b := range d.HTTP {
-		if !b.Valid() || seen[b.Dataset] {
-			return ErrInvalidBinding
+		if seen[b.Dataset] {
+			return ErrDuplicateDataset
+		}
+		if issue := b.Projection.issue(); issue != "" {
+			return &ProjectionIssue{Dataset: b.Dataset, Field: "projection." + issue}
+		}
+		if !b.Valid() {
+			return ErrAdapterConfig
 		}
 		seen[b.Dataset] = true
 	}
 
+	return d.validateDatasets(seen)
+}
+
+func (d BoundDraft) validateDatasets(seen map[string]bool) error {
 	for _, b := range d.Datasets {
-		if e := d.Elapsed; e != nil && (b.Dataset == e.Start || b.Dataset == e.End) && !b.SupportsElapsed() {
-			return ErrInvalidBinding
+		if seen[b.Dataset] {
+			return ErrDuplicateDataset
 		}
-		if seen[b.Dataset] || b.Validate() != nil {
-			return ErrInvalidBinding
+		if err := b.Validate(); err != nil {
+			return err
+		}
+		if e := d.Elapsed; e != nil && (b.Dataset == e.Start || b.Dataset == e.End) {
+			if code, field := b.ElapsedIssue(); code != "" {
+				return &ElapsedRestriction{Dataset: b.Dataset, Code: code, Field: field}
+			}
 		}
 		seen[b.Dataset] = true
 	}
@@ -116,7 +132,7 @@ func (d BoundDraft) Validate() error {
 // Valid checks a single HTTP binding independently of its peer datasets.
 func (b HTTPBinding) Valid() bool {
 	u, err := url.ParseRequestURI(b.Path)
-	return b.Analysis.Valid() && b.MemberSum.valid() && reference(b.Service) && ValidDataset(b.Dataset) && reference(b.Contract) &&
+	return b.Projection.issue() == "" && (b.Projection == nil || b.Analysis == nil && b.MemberSum == nil) && b.Analysis.Valid() && b.MemberSum.valid() && reference(b.Service) && ValidDataset(b.Dataset) && reference(b.Contract) &&
 		len(b.Path) <= 512 && err == nil && strings.HasPrefix(b.Path, "/") && !u.IsAbs() && u.Host == "" &&
 		u.RawQuery == "" && !u.ForceQuery && u.Path == b.Path && path.Clean(b.Path) == b.Path &&
 		!strings.ContainsAny(b.Path, "\\#%")

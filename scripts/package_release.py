@@ -88,6 +88,55 @@ def publish_once(source: Path, destination: Path) -> None:
         pass
 
 
+def prepare_dependencies(executable: str, architecture: str) -> dict[str, str]:
+    """Resolve only the target's imports before building in offline mode."""
+    private = "github.com/DADAFSAF/yi,github.com/DADAFSAF/yxqdlkaf-sdk"
+    env = dict(
+        os.environ,
+        GOOS="linux",
+        GOARCH=architecture,
+        CGO_ENABLED="0",
+        GOWORK="off",
+        GIT_TERMINAL_PROMPT="0",
+    )
+    env["GOPRIVATE"] = ",".join(filter(None, [env.get("GOPRIVATE"), private]))
+    command = [executable, "list", "-mod=readonly", "-deps", "./cmd/waterd"]
+    for attempt in range(2):
+        try:
+            result = subprocess.run(  # noqa: S603
+                command,
+                cwd=ROOT,
+                env=env,
+                timeout=90,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+        except subprocess.TimeoutExpired:
+            if attempt:
+                raise RuntimeError("release_dependency_timeout") from None
+            continue
+        if not result.returncode:
+            return dict(env, GOPROXY="off", GONOPROXY="none")
+        diagnostic = result.stderr.lower()
+        if b"timeout" in diagnostic or b"deadline exceeded" in diagnostic:
+            if attempt == 0:
+                continue
+            raise RuntimeError("release_dependency_timeout")
+        if b"github.com/dadafsaf/" in diagnostic and any(
+            item in diagnostic
+            for item in (
+                b"authentication failed",
+                b"could not read username",
+                b"repository not found",
+            )
+        ):
+            raise RuntimeError("release_private_module_access_failed")
+        raise RuntimeError("release_dependency_resolution_failed")
+    raise RuntimeError("release_dependency_timeout")
+
+
 def build(architecture: str) -> Path:
     if architecture not in {"amd64", "arm64"}:
         raise ValueError("release_architecture_invalid")
@@ -113,6 +162,7 @@ def build(architecture: str) -> Path:
         )
         verify_source(revision)
         return target
+    build_env = prepare_dependencies(executable, architecture)
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         binary = Path(temporary) / "app"
         subprocess.run(  # noqa: S603 -- fixed Go build argv and declared target, no shell
@@ -128,13 +178,7 @@ def build(architecture: str) -> Path:
             ],
             cwd=ROOT,
             check=True,
-            env={
-                **os.environ,
-                "GOOS": "linux",
-                "GOARCH": architecture,
-                "CGO_ENABLED": "0",
-                "GOWORK": "off",
-            },
+            env=build_env,
             stdin=subprocess.DEVNULL,
         )
         verify_source(revision)

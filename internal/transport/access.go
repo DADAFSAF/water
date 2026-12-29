@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 
@@ -79,7 +80,10 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 		if r.Pattern == analysisPattern || r.Pattern == publishedMembersPattern || r.Pattern == snapshotPattern || r.Pattern == boundObservationsPattern || r.Pattern == elapsedPattern || r.Pattern == currentElapsedPattern || r.Pattern == elapsedPublicationsPattern || r.Pattern == boundCountPattern || r.Pattern == currentCountPattern || r.Pattern == trendPattern || r.Pattern == currentCountDetailsPattern || r.Pattern == currentObservationsPattern || r.Pattern == readTemplatePattern {
 			allowed = c.Queries && c.Scope == r.PathValue("project")
 		}
-		if r.Pattern == elapsedPreviewPattern {
+		if r.Pattern == publishedCapabilitiesPattern {
+			allowed = (c.Queries || c.Directory) && c.Scope == r.PathValue("project")
+		}
+		if r.Pattern == elapsedPreviewPattern || r.Pattern == observationPreviewPattern {
 			allowed = c.Queries && c.Directory && c.Scope == r.PathValue("project")
 		}
 		if !allowed {
@@ -98,6 +102,21 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 func fail(w http.ResponseWriter, r *http.Request, message string, status int) {
 	code := strings.ToLower(strings.ReplaceAll(http.StatusText(status), " ", "_"))
 	respondFailure(w, r, status, code, message, message)
+}
+
+func codedFailure(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	respondFailure(w, r, status, code, message, message)
+}
+
+func catalogFailure(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(r.Context().Err(), context.DeadlineExceeded):
+		codedFailure(w, r, 504, "catalog_query_timeout", "catalog operation timed out")
+	case errors.Is(err, context.Canceled), errors.Is(r.Context().Err(), context.Canceled):
+		codedFailure(w, r, 504, "catalog_query_canceled", "catalog operation interrupted")
+	default:
+		codedFailure(w, r, 503, "catalog_unavailable", "source catalog unavailable")
+	}
 }
 
 func respondFailure(w http.ResponseWriter, r *http.Request, status int, code, message, plain string) {

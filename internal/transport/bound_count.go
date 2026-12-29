@@ -12,6 +12,7 @@ import (
 	"github.com/DADAFSAF/water/internal/catalog"
 	queryplan "github.com/DADAFSAF/water/internal/query"
 	"github.com/DADAFSAF/water/internal/source"
+	"github.com/DADAFSAF/water/internal/source/registry"
 )
 
 const currentCountPattern = "POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}"
@@ -151,16 +152,16 @@ func (i countReadRequest) filters() map[string]string {
 
 func (d Directory) count(ctx context.Context, w http.ResponseWriter, r *http.Request, pub string, q source.AggregateQuery, input countReadRequest) {
 	dataset := r.PathValue("dataset")
-	binding, err := d.Bindings.ReadDatasetBinding(ctx, q.Project, pub, dataset)
+	binding, err := d.publishedSource(ctx, q.Project, pub, dataset)
 	if queryBindingFailure(ctx, w, r, err) {
 		return
 	}
-	if binding.Adapter != "postgres" {
-		fail(w, r, "source does not support PostgreSQL counts", 422)
+	reader, err := d.Sources.Aggregate(q.Project, binding.SourceBinding)
+	if errors.Is(err, registry.ErrAggregateUnsupported) {
+		unsupportedOperation(w, r, err)
 		return
 	}
-	reader, err := d.CountSources.Resolve(q.Project, binding.DatasetBinding)
-	if bindingFailure(w, r, err) {
+	if queryBindingFailure(ctx, w, r, err) {
 		return
 	}
 	if r.Pattern == trendPattern {

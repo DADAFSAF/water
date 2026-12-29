@@ -108,8 +108,12 @@ func TestInfraRegistrationContractRecovery(t *testing.T) {
 		api := datasetHTTP{d.Routes(store, nil, []transport.Client{client}, nil, nil, nil)}
 		path := "/v1/projects/P/modules"
 		body := map[string]any{"name": "water-probe", "active_from_us": 0}
-		for _, status := range []int{503, 503, 404, 503, 503} {
-			api.call(t, client.Token, "POST", path, body, status)
+		for i, status := range []int{503, 503, 404, 503, 503} {
+			got := api.call(t, client.Token, "POST", path, body, status)
+			want := []string{"project_identity_mismatch", "project_unavailable", "project_not_found", "project_unavailable", "project_lookup_timeout"}
+			if got["code"] != want[i] {
+				t.Fatal(i, got)
+			}
 			var count int
 			requireDirectorySQL(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM modules WHERE project_id='P'").Scan(&count))
 			if count != 0 {

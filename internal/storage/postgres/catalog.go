@@ -99,7 +99,7 @@ func (s Store) switchPublication(ctx context.Context, c catalog.Change, projectO
 		return "", err
 	}
 	if err = tx.Commit(); err != nil {
-		return "", err
+		return "", errors.Join(catalog.ErrPublicationUnconfirmed, err)
 	}
 	return pub, nil
 }
@@ -113,7 +113,7 @@ func (s Store) switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, 
 		return s.rollbackVersion(ctx, tx, c, projectOnly)
 	}
 	if raw.Bindings != nil {
-		if err := s.validatePublication(*raw.Bindings); err != nil {
+		if err := s.validatePublication(*raw.Bindings, c.InterfaceError); err != nil {
 			return "", err
 		}
 	}
@@ -130,7 +130,10 @@ func (s Store) switchVersion(ctx context.Context, tx *sql.Tx, c catalog.Change, 
 	return activate(ctx, tx, c, version)
 }
 
-func (s Store) validatePublication(bindings catalog.BoundDraft) error {
+func (s Store) validatePublication(bindings catalog.BoundDraft, interfaceError error) error {
+	if len(bindings.HTTP) > 0 && interfaceError != nil {
+		return interfaceError
+	}
 	if s.ValidateSources != nil {
 		if err := s.ValidateSources(bindings); err != nil {
 			return err

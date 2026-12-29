@@ -48,6 +48,7 @@ Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cm
 普通请求体从标准输入读取一份最多 1 MiB 的 UTF-8 JSON 对象。批量导入先按下文解析 OpenAPI 文档，再检查转换后的请求体大小。成功时标准输出保留服务端 JSON。CLI 按内置契约核对操作的成功状态码和 application/json 媒体类型。普通成功响应最多 64 MiB，完整读到单个合法的 UTF-8 JSON 对象后，按内置 OpenAPI 核对顶层必填字段及其 JSON 类型。允许为空的值仍须保留字段。分析响应须匹配一个分支。通过后按原字节输出，不重排字段，不把大整数转换为浮点数。嵌套业务规则和证据另由服务端及独立复核器核对。异步回执和任务状态另按下文限制。响应中断、超时或格式不符时不输出残缺正文，也不自动重发。HTTP 状态与 `X-Request-ID` 写入标准错误，失败时退出非零。业务请求设置 `Accept: application/json`，处理器拒绝请求时返回 `code`、`message` 和 `status`。发布和回退请求体的 `request_id` 由调用方提供，用于关联审计记录，与每次请求的追踪 ID 独立。响应丢失时先核对发布历史，重复提交可能因预期发布 ID 已变化而返回 409。
 
 - `catalog PROJECT [BEFORE] [--limit N]` 列出耗时发布，每次读取一页。默认 30 条，页长可选 1 至 100。下一页使用上页的 `next_before`，缺少该字段时停止。项目查询需匹配 scope 并具备 queries。配置管理需 directory，试算需两者同时开启。
+- `model preview-observations PROJECT CODE DATASET` 从标准输入读取[单数据集试读请求](README.md#draft-observations)。先用 `model show` 取得已保存的修订号。响应只含一页样本，检查 `truncated` 和 `page.coverage` 后再解释结果。
 - `model show PROJECT CODE` 读取草稿，`model import PROJECT CODE` 提交保存请求，`model preview PROJECT CODE` 提交耗时试算请求，`model publish PROJECT DEFINITION_ID` 提交含修订号和幂等键的发布请求。输入模型见 [OpenAPI](openapi.json)。
 - `query --mode published-member-sum PROJECT PUBLICATION DATASET` 使用[已发布的成员求和声明](README.md#published-member-sum)，请求仅传组编号和三个时点，凭据需要该项目的 queries 权限。
 - `query --mode member-sum` 使用[调用方提供的成员关系和固定时点取值](README.md#member-sum)，只需要查询权限。更改成员时点时保留样本与可知截止。
@@ -56,6 +57,17 @@ Get-Content -Raw -Encoding utf8 testdata/lifecycle/member-sum.json | go run ./cm
 - `analyze PROJECT DEFINITION_ID DATASET` 提交[业务日趋势请求](README.md#按业务日对比请求数)。
 - `run start KEY` 提交演化任务并指定异步模式。CLI 只接受 HTTP 202 和仅含 `run_id` 的 JSON 回执。与工作台一致，编号为 1 至 128 个英文字母、数字、下划线或连字符。CLI 最多接受 4 KiB 的回执。遇到同步 200 或无效回执时以非零状态退出，标准输出为空，不自动重发。重试同一请求时复用同一幂等键。用返回的 ID 执行 `run show ID` 或 `run cancel ID`。任务失败时核对 [PG 轨迹的起点与覆盖](README.md#pg-轨迹的起点与覆盖)中的 `problem.code`。仅在 `coverage.complete` 为真时使用返回的 `closed_intervals`，缺少闭合区间时无法确认完整耗时。
 - `run show ID` 与 `run cancel ID` 仅接受 HTTP 200。CLI 在输出前核对任务编号、状态及对应字段，拒绝各层对象中的重复键。响应上限为服务端 2 MiB 任务载荷另加 4 KiB 外层字段。失败任务必须带 `problem.code`，成功任务必须带结果，其余状态不带两者。取消请求可能读到已完成的原结果。CLI 检查演化结果中的算法版本和四项摘要格式、参与变化的时间边界、排除原因及覆盖声明。部分覆盖时允许返回已确认的变化，禁止附带闭合耗时。检查不含原始输入重放或摘要重算。无效响应不写标准输出，保留原 ID 重读，勿重新提交。
+
+### 检查来源能力
+
+两个命令从标准输入读取 JSON，路径与权限见[能力检查合同](README.md#source-capabilities)。执行时使用已有的项目凭据配置。以下为 PowerShell 示例。
+
+```powershell
+'{"http":[{"dataset":"payment","service":"mall","contract":"v1","path":"/payment"}]}' | water model capabilities P
+'{"datasets":["payment"]}' | water model published-capabilities P $publication
+```
+
+候选编辑按当前输入检查。查询旧发布时核对返回的绑定与摘要，按 `items[].operations.elapsed` 判断该侧能否提供耗时观测。重新配置服务后应重新请求。能力可用不保证当前窗口有记录或覆盖完整。
 
 ### 按定义查询耗时与指定发布复查
 
@@ -211,7 +223,7 @@ OpenAPI 1.9.0 新增可选的错误详情 `drift` 和统计明细 `outcome_raw`�
 以下命令使用项目 ID、定义 UUID 和目标历史发布 UUID。先通过 `model show PROJECT CODE` 读取当前草稿。后续命令中的 DEFINITION 使用返回的 definition_id。
 
 - `model history PROJECT DEFINITION [BEFORE]` 读取发布历史，默认每页 30 条。下一页传上页的 next_before。相同版本可有多条发布记录。
-- `model inspect PROJECT DEFINITION PUBLICATION` 返回持久化声明、来源、版本 ID、修订和 compatible。这里的兼容性仅核对当前只读资源登记及映射，不发起业务查询，也不保证来源在线。
+- `model inspect PROJECT DEFINITION PUBLICATION` 返回持久化声明、来源、版本 ID、修订和 `compatible`。配置 Infra 时核对项目身份，接口绑定另查分类，再校验当前资源登记及映射。不发起业务查询，也不保证来源在线。无法确认兼容时保留原配置，通过 `compatibility_issue` 说明原因。临时故障恢复后重新执行查看命令。
 - `model rollback PROJECT DEFINITION` 从标准输入读取 JSON。target_publication 取自历史记录，expected_publication 取当前 active_publication，revision 取**当前草稿修订**。每次新操作指定独立 request_id。
 
 ```json
@@ -228,6 +240,19 @@ OpenAPI 1.9.0 新增可选的错误详情 `drift` 和统计明细 `outcome_raw`�
 ## Console 类型生成
 
 在相邻的统一控制台仓库 `frontend` 目录运行 `yarn water:types`。需要 Bun 提供 bunx。脚本按操作抽取本仓库 OpenAPI 和引用模型，用 openapi-typescript 7.10.1 生成到 `src/features/water/generated`。执行 `yarn water:types --check` 核对生成结果，再运行 `yarn typecheck`。目前接入发布快照、耗时发布列表、按定义及按发布读取耗时、当前观测、PG 模板结果、业务日趋势、历史列表、版本详情与回退。运行时仍检查返回对象、时间和证据。
+
+<a id="diagnose"></a>
+
+## 命令行排查发布与观测
+
+设置 `WATER_BASE_URL` 和授权的 `WATER_TOKEN`。以下为 PowerShell 示例，文件内容与同一数据集的 `query --mode observations` 请求体一致。
+
+```powershell
+water model history PROJECT DEFINITION --request-id REQUEST_ID
+Get-Content -Raw observation.json | water diagnose PROJECT PUBLICATION DATASET
+```
+
+历史筛选可在 `--request-id` 前传入上一页的游标。用[发布确认流程](README.md#release-recovery)核对结果。诊断依次请求就绪探针、发布能力和一页观测。项目、发布、绑定及摘要、数据集或对象不一致时停止。标准错误保留状态和追踪编号，标准输出只给核对摘要。`coverage_complete=false` 表示可读取但覆盖不完整。单页通过不能据此推断所有分页、其他数据集或其他操作可用。
 
 ## 生成与调用
 

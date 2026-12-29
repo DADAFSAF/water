@@ -67,7 +67,7 @@ func TestAdapterRollback(t *testing.T) {
 		pg := templateFixture(t, db)
 		d := transport.Directory{CountSources: pg, SearchSources: search, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
 		store.ValidateTemplates = pg.ValidateTemplates
-		store.ValidateSources = d.ValidateSources
+		store.ValidateSources = d.ValidateRegistrations
 		d.Store, d.Bindings = store, store
 		h := adapterHTTP(d, store)
 		cli := adapterCLI(t, h)
@@ -115,6 +115,22 @@ func TestAdapterRollback(t *testing.T) {
 			t.Fatal(result)
 		}
 		check(restored, fmt.Sprint(preview["rows"]))
+		for request, expected := range map[string]string{"adapter-v1": first, "adapter-v2": second, "adapter-rollback": restored, "missing": ""} {
+			result := cli(nil, "model", "history", "P", id, "--request-id", request)
+			items := result["items"].([]any)
+			if expected == "" && len(items) == 0 {
+				continue
+			}
+			if len(items) != 1 {
+				t.Fatal(request, items)
+			}
+			item := items[0].(map[string]any)
+			if item["publication_id"] != expected || item["request_id"] != request {
+				t.Fatal(request, item)
+			}
+		}
+		h.call(t, adapterToken, "GET", root+"/history?request_id=x&request_id=y", nil, 400)
+		h.call(t, adapterToken, "GET", root+"/history?request_id=", nil, 400)
 		assertAttemptPages(t, h, adapterToken, "/v1/projects/P/publications/"+restored)
 	})
 }

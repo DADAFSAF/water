@@ -25,7 +25,9 @@ type evidencePage struct {
 // These failures cannot be established from the returned rows alone.
 func readFailure(reason string) bool {
 	switch reason {
-	case "source_timeout", "binding_unavailable", "source_unconfigured", "page_snapshot_changed", "source_failed":
+	case "mcp_contract_mismatch", "mcp_invalid_arguments", "mcp_access_denied", "mcp_result_unknown", "mcp_disconnected", "mcp_tool_failed", "mcp_invalid_result", "mcp_protocol_error", "mcp_discovery_incomplete", "mcp_self_reference",
+		"mcp_category_changed", "project_identity_mismatch", "project_unavailable", "project_lookup_timeout", "project_not_found",
+		"project_category_unknown", "mcp_tool_unavailable", "field_drift", "source_timeout", "binding_unavailable", "binding_integrity_failed", "source_unconfigured", "page_snapshot_changed", "source_failed":
 		return true
 	}
 	return false
@@ -34,7 +36,7 @@ func readFailure(reason string) bool {
 func knownSideFailure(reason string) bool {
 	switch reason {
 	case "object_absent", "object_unknown", "incomplete_coverage", "additional_pages",
-		"missing_observation", "ambiguous_observation", "conflicting_revision":
+		"retraction_unknown", "missing_observation", "ambiguous_observation", "conflicting_revision":
 		return true
 	}
 	return readFailure(reason)
@@ -122,6 +124,9 @@ func (p evidencePage) checkResult(want ExpectedSide, cutoff int64) error {
 func auditMembers(rows []evidenceRow, cutoff int64) (*ExpectedRecord, string) {
 	latest := make(map[string]int)
 	for _, r := range rows {
+		if r.RetractionUnknown {
+			return nil, "retraction_unknown"
+		}
 		latest[r.ID] = max(latest[r.ID], r.Revision)
 	}
 	type version struct {
@@ -186,9 +191,10 @@ func (got elapsedSide) checkFailedRead(pages int) error {
 		return nil
 	}
 	switch got.Reason {
-	case "binding_unavailable", "source_unconfigured":
+	case "mcp_category_changed", "project_identity_mismatch", "project_unavailable", "project_lookup_timeout", "project_not_found", "mcp_self_reference",
+		"project_category_unknown", "field_drift", "binding_unavailable", "binding_integrity_failed", "source_unconfigured":
 		return errors.New("unresolved source cannot provide an observation page")
-	case "source_failed", "page_snapshot_changed", "source_timeout":
+	default:
 		if got.Pages == nil || pages > 2 || strings.TrimSpace(got.Page.Snapshot) == "" ||
 			strings.TrimSpace(got.Page.Next) == "" || !*got.Page.Coverage.Complete || got.Page.Existence == "absent" {
 			return errors.New("invalid accepted evidence before follow-up page failure")

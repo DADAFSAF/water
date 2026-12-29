@@ -2,7 +2,134 @@
 
 [调用方配置、在线文档与多语言生成](clients.md)
 
-**OpenAPI 1.29.1** 区分任务访问检查超时和任务不可用。1.29.0 增加[目录类型引用与属性组](#endpoint-type)。1.28.0 增加[分析步骤的来源缺省单位](#bound-unit)。1.27.0 增加[分析结果语义](#result-semantics)。1.26.1 增加发布计划的状态来源清单及各来源的字段漂移详情。1.26.0 增加[组合分析、共同覆盖与指标能力约束](#combined-analysis)。1.25.1 在两期分析的返回值中保留缺失单位为 `null`。读取 `previous_basis.unit` 和 `current_basis.unit` 时须区分空字符串与 null。1.25.0 增加[多状态边界与复合成员键](#state-identity)。1.24.1 明确 ES 快照续页与游标失效响应头。1.24.0 增加[两期比较与变化分解](#published-change)。1.23.0 增加[按发布读取 PG 汇总与 ES 证据](#analysis-sources)，ES 默认固定分页快照。1.22.0 为[按发布分析](#published-analysis)增加复合身份和多级历史归属，保留原单键请求和轨迹独立可知截止。原有接口支持同一 PG 数据集的多套查询模板和按对象计算耗时。
+<a id="mcp-read"></a>
+
+## U04 · 网关只读来源
+
+标准 `waterd` 已按 [go.mod](../../go.mod) 和 [go.sum](../../go.sum) 编入公共 Go SDK。仅配置 `WATER_MCP_SOURCES` 才启用网关读，未配置时不发起工具发现或调用。首次构建需要 Yi 与 SDK 私有仓库的读取权限。以下命令仅修改当前 PowerShell 会话，保留已有私有模块范围。[定向脚本](../../scripts/water-mcp.ps1) 需要 PowerShell 7.3 以上，无需相邻 SDK 工作树、临时工作区或额外构建标签。
+
+```powershell
+$env:GOPRIVATE = @((go env GOPRIVATE), 'github.com/DADAFSAF/yi', 'github.com/DADAFSAF/yxqdlkaf-sdk') -join ','
+./scripts/water-mcp.ps1 -Mode Check
+# Integration、Trace、Snapshot 和 Isolation 只连接预先准备好的隔离 water_test，连接由 WATER_TEST_DSN 提供
+./scripts/water-mcp.ps1 -Mode Integration
+# 单独核对调用标识、并发发布、中断与重启恢复
+./scripts/water-mcp.ps1 -Mode Trace
+# 验证只读快照、历史截止、输入契约不兼容、错误分类与重启恢复
+./scripts/water-mcp.ps1 -Mode Snapshot
+# 重启切换 MCP 登记，单独核对旧发布、草稿重试、普通 HTTP、PG 计数和 ES 明细
+./scripts/water-mcp.ps1 -Mode Isolation
+# 输出到尚不存在的文件，供本地调试
+./scripts/water-mcp.ps1 -Mode Build -OutputFile ./waterd-mcp.exe
+```
+
+停用 MCP 后，原发布仍可查看。查看历史配置时，`compatibility_issue.dataset` 指向无法读取的数据集，`code` 为 `mcp_tool_unavailable`。此时重新发布依赖该工具的草稿会返回 HTTP 422 和同一错误码。恢复登记后重新查询，Water 会再次核对来源项目分类和工具契约。
+
+1. 配置 `WATER_INFRA_URL` 和 `WATER_MCP_GATEWAY`。后者是可信网关根地址，例如 `https://gateway.example`，仅回环地址可用 HTTP。工具请求固定走 `/{service}/mcp`。由部署侧确认该入口经 Go MCP 服务转发，Water 无法凭 URL 证明上游拓扑。只读令牌由运行侧注入 `WATER_MCP_READ_TOKEN`，不需要认证时可省略。不得使用管理令牌。将 Water 在网关的全部别名填入 `WATER_MCP_SELF_CODES`，多个编码用逗号分隔。启动时对别名去除首尾空白，忽略大小写，按完整服务编码匹配。如果 `WATER_MCP_SOURCES` 中任一工具指向 Water 自身，启动失败并返回 `mcp_self_reference`。从来源中移除自引用后重启，保留别名清单。
+2. 运行侧配置 `WATER_MCP_SOURCES`。每项按 Water 项目、来源项目、服务 Code、对外工具名与契约定位。以下样例用于返回标准观测页的只读工具。部署时将两份 Schema 替换成已核准的实际 JSON Schema。自定义响应的 `field_roles`、草稿 `projection` 与 HTTP 使用相同规则。快照工具另设 `snapshots` 为 `current` 或 `history`，不承担观测读取。
+
+```json
+[{
+  "scope":"demo","source_project":"producer","service":"audit",
+  "tool":"events","contract":"v1",
+  "input_schema":{"type":"object"},"output_schema":{"type":"object"}
+}]
+```
+
+3. 通过已有草稿的 `http` 数组登记接口绑定。下例的 `path` 为保留的逻辑引用 `/mcp-tools/{source_project}/{tool}`，不会拼入网关 URL。同一项目可以登记不同来源。普通 HTTP 来源不能复用此保留路径。发布后按原接口传对象、时间和分页参数，不传地址、令牌、协议或项目分类。
+
+```json
+{"dataset":"end","service":"audit","path":"/mcp-tools/producer/events","contract":"v1"}
+```
+
+4. 观测工具参数为字符串 `object_id`、整数 `start_us`、`end_us`、`as_of_us`、`limit` 及可选字符串 `cursor`。快照工具使用 `view=snapshot`、`object_id`、`as_of_us` 和可选 `at_us`。输入输出均按登记的 Schema 核对。发布核对会检查顶层必填参数和显式禁止的请求字段。首屏没有 `cursor`，当前快照没有 `at_us`，工具不能把它们设为必填。声明历史能力时还须允许传入 `at_us`。每次实际调用仍校验完整参数。仅接受显式只读且未声明破坏性操作的工具。取数只消费 `structuredContent`。默认直接映射对象。显式指定 `envelope=native` 时要求 `status=ok`，指定 `envelope=openapi` 时要求 2xx、`ok=true` 和 `body_present=true`，两者再取 `data` 对象。业务同名字段不会触发自动解包。
+5. 保存配置不发工具调用。发布、查看历史兼容性、回滚会检查工具目录。正式读取前再次核对来源项目和本次发现结果。耗时证据在对应侧返回 `adapter=mcp`、服务、契约和绑定引用。日志的 `operation=check` 表示只核对工具，`operation=read` 表示尝试读取，是否派发需结合调用记录判断。按日志中的 `call_id` 关联 SDK 的 `_meta.agent_platform.call_id`。元数据核对、发现续页与观测续页应分别计数。
+6. 来源标签撤销为 `mcp_category_changed`，未登记、改名或停用为 `mcp_tool_unavailable`，只读资格或契约不兼容为 `mcp_contract_mismatch`。JSON 响应的 `drift` 标明数据集、契约项、原字段路径、期望与实际。开放对象增加与当前读取无关的普通可选字段时允许继续使用原映射，新增必填参数、移除原字段或改变单位则停止派发。目录不完整、凭据被拒、参数不符分别为 `mcp_discovery_incomplete`、`mcp_access_denied`、`mcp_invalid_arguments`。协议异常、工具执行失败、结果无效分别为 `mcp_protocol_error`、`mcp_tool_failed`、`mcp_invalid_result`。快照对象不符、观测晚于现场时刻或记录晚于可见截止均返回 `mcp_invalid_result`，分别核对 `drift.field` 的 `object_id`、`observed_at_us`、`available_at_us`。自定义映射可从 `drift.column` 定位来源路径。连接失败为 `mcp_disconnected`。已派发但无法确认结果为 `mcp_result_unknown`。超时或取消不代表目标停止。当前请求不重试、不切 HTTP、不补零。恢复后发起新查询。
+
+7. 候选和已发布能力接口只检查本地工具登记与项目分类，不发起远程工具发现。若登记要求将整数时间当成字符串，受影响的操作返回 `supported=false`、`code=mcp_contract_mismatch`、`field=input_schema`。发布和回滚在发现阶段确认契约不兼容时返回 422。请求头带 `Accept: application/json` 时，读取 `drift.dataset` 定位绑定，用 `drift.column` 定位参数，比较 `drift.expected` 和 `drift.actual`。例如 `at_us` 期望 `integer`，登记为 `string`，需修正工具登记，保留原时间值。
+
+<a id="release-recovery"></a>
+
+## OpenAPI 1.35.0 · 发布确认与故障定位
+
+1. 发布和回滚前，为本次操作生成独立的 `request_id`，保存项目、定义、目标和预期发布编号。外部检查最多 45 秒，写事务最多 5 秒，调用方提前取消或超时仍生效。检查超时后不得开始切换。
+2. 请求头传 `Accept: application/json`。收到 409 `publication_conflict` 先刷新草稿和当前发布。收到 503 `publication_unconfirmed` 或响应丢失时，提交可能已经成功，先查历史。
+3. 用 `GET /v1/projects/{project}/definitions/{definition}/history?request_id=...` 查询同一项目和定义下成功的发布或回滚。传入单个非空编号，最长 128 字节，按 URL 查询参数编码。可同时传 `before` 续页。仅筛选时回显匹配编号。编号可重复，逐条核对操作、版本与当前发布。空页不能证明事务已回滚。未确认前不要自动重发。
+4. 启用此筛选时，数据库管理员在 Water 目录库执行以下授权，将 `water_runtime` 替换为实际运行角色。未筛选的历史查询不需要这项额外读取权限。
+
+```sql
+GRANT SELECT (request_id, target_kind, target_ref, actor_ref, action, outcome)
+ON audit_events TO water_runtime;
+```
+
+目录超时与取消分别返回 504 `catalog_query_timeout` 和 `catalog_query_canceled`，目录不可用返回 503 `catalog_unavailable`。任务归属查询超时返回 504 `run_access_timeout`，读取失败返回 503 `run_access_unavailable`。这两种故障都不能按任务不存在处理。
+
+排障时用响应头 `X-Request-ID` 对应 Water 日志的 `http_request_id`，再按 `call_id` 区分各次 MCP 调用。每次 HTTP 请求有独立标识，核对发布历史时使用请求体中的 `request_id`。
+
+<a id="source-projection"></a>
+
+## OpenAPI 1.34.0 · 已发布接口的字段映射
+
+1. Water 通过 `WATER_INFRA_URL` 读取项目详情。配置页只选项目，调用方不得提交项目分类。无分类须明确返回 `category_codes: []`。分类最多 32 项，每项为 1～80 个 ASCII 字符，以字母或数字开头，其余可用字母、数字、下划线、点和短横线。缺失或无效时，依赖接口分类的操作报 `project_category_unknown`。Infra 返回 408、504 或项目查询中断时，依赖项目核验的直接请求返回 503 `project_lookup_timeout`。Infra 返回 503 时对应 503 `project_unavailable`。数组含完整的 `mcp_code` 时只接受已登记的 MCP 工具，缺少绑定时返回 `mcp_tool_unavailable`，不会转调 HTTP。独立 PG、ES 绑定保持原有读取方式。
+2. 标准 HTTP 来源继续省略 `projection`。对自定义响应，先由运行侧在 `WATER_HTTP_SOURCES` 对应的服务条目中声明 `field_roles`。下例对应对象编号 `0007`、事件时刻 0。角色名同时约束字段含义、类型与时钟单位。变成毫秒时需更新来源声明并停止使用微秒映射，不能只改名。来源只增无关字段时，已映射的读取继续使用原依赖。
+
+```json
+{
+  "scope": "P", "service": "web", "url": "https://example.invalid/events", "contract": "v1",
+  "field_roles": {
+    "id": "object_id", "exists": "existence", "complete": "coverage.complete",
+    "data.rows": "observations", "data.rows.id": "record_id",
+    "data.rows.order_no": "object_id", "data.rows.rev": "revision",
+    "data.rows.a": "occurred_at_us", "data.rows.seen": "available_at_us",
+    "data.rows.void": "retracted"
+  }
+}
+```
+
+3. 在候选检查与草稿的 `http` 数组中加入以下绑定。Console 的「读取操作与字段映射」每行输入一个键名。`["identity","id"]` 读取嵌套键，`["identity.id"]` 读取字面键。运行侧角色索引分别写为 `identity.id` 与 `identity\.id`，在 JSON 字符串中反斜杠须再转义。键名数组最多 12 段，每段 1～256 字节，不含控制字符。页级字段从根部读取，记录字段逐条相对读取，不跨数组拼值。同组字段不能使用相同路径，也不能把一个值的路径作为另一个值的父路径。可选键允许省略，已返回的父节点必须是对象。
+
+```json
+{
+  "dataset": "start", "service": "web", "path": "/events", "contract": "v1",
+  "projection": {
+    "operation": "observations", "records": ["data", "rows"],
+    "envelope": {"object_id": ["id"], "existence": ["exists"], "coverage.complete": ["complete"]},
+    "fields": {
+      "record_id": ["id"], "object_id": ["order_no"], "revision": ["rev"],
+      "occurred_at_us": ["a"], "available_at_us": ["seen"], "retracted": ["void"]
+    }
+  }
+}
+```
+
+4. 下面是该接口一次读取的响应。另一项目可以把 `order_no` 换成 `trade_id`，并在自己的登记和绑定中同步调整。外层 `revision` 不参与记录选版。缺失必填映射报 `mapping_invalid`，响应字段漂移可从 `drift.column` 和 `drift.field` 查到位置及对应角色。耗时读取失败保留单侧原因和已有证据。
+
+```json
+{"id":"0007","exists":"present","complete":true,"revision":99,"data":{"rows":[{"id":"r","order_no":"0007","rev":1,"a":0,"seen":30,"void":false}]}}
+```
+
+5. 明细来源声明分页时，在「分页与覆盖字段」映射 `next_cursor` 和 `snapshot_ref`。例如登记 `"meta.next": "next_cursor"`、`"meta.snap": "snapshot_ref"` 后，在 `envelope` 里填写 `"next_cursor": ["meta","next"]`、`"snapshot_ref": ["meta","snap"]`。来源登记的快照截止、最大可见时间、覆盖原因、水位和缺失分区也要按原路径映射。未登记的字段留空。漏映射时会得到 `field_drift`，实际类型栏的 `unmapped` 表示需要补齐配置。末页可省略下一页游标。
+
+   快照选择 `snapshot`，记录路径指向单个对象或显式 null。外层必需 `object_id`，记录必需 `record_id`、`revision`、`state`、`available_at_us`。历史回看还须服务登记 `snapshots: history` 并在记录中映射 `observed_at_us`。只登记历史能力但缺少观测时间映射时，仍可查当前值，历史查询返回 `history_unsupported`。
+
+   每条自定义绑定只声明一种读取操作。成员求和和声明式分析使用原契约。不要把明细或快照映射填入 `analysis.state_sources`，即使同一服务还支持分析，候选检查和保存也会提示 `analysis_unsupported`。
+6. 兼容旧客户端时仍保留 `retracted` 布尔字段。原始观测出现 `retraction_unknown: true` 时，布尔值不代表来源声明，展示未知，耗时不出值。自定义明细映射要求明确提供撤回字段。ES 的 `source_module_id`、`source_endpoint_id` 保留原数字或字符串类型，目录链接使用 `module_id`、`endpoint_id`。大整数接入方使用无损整数解码。
+7. 保存后按草稿修订试算，正式取数按本次发布固定映射。历史配置按原摘要读取。服务端登记不兼容时先修正草稿再试算，恢复登记后可重新核对旧发布。版本检查不读取业务数据，实际响应仍需逐页验证。
+
+8. 查看历史版本时，`compatible` 表示当前能否确认来源依赖兼容。原配置仍可回查。为 `false` 时可读取 `compatibility_issue.code` 与 `message`。具体依赖错误可另带 `dataset` 和 `field`。例如 `project_lookup_timeout` 允许恢复后重新核对，`field_drift` 需要检查映射与实际登记。查看或重新核对均不读取业务记录，不切换发布。旧服务未返回原因时仍按 `compatible` 判断是否允许回退。
+
+<a id="source-capabilities"></a>
+
+**OpenAPI 1.31.0** 增加来源能力检查。两条路由都只检查元数据，不读取业务记录，不创建草稿或留存查询。
+
+1. 编辑时用目录凭据调用 `POST /v1/projects/{project}/source-capabilities`。请求体提交当前表单中的 `http` 和 `datasets` 数组，按草稿绑定格式填写，至少一条、合计最多 64 条，数据集名唯一。响应的 `publication_id` 为空字符串。
+2. 查看发布时用本项目查询或目录凭据调用 `POST /v1/projects/{project}/publications/{publication}/source-capabilities`，请求体例如 `{"datasets":["payment","receipt"]}`。按原发布解析，返回每项的 `binding_id` 与 `binding_digest`。历史绑定使用当前可用的服务登记检查，不能用新版绑定代替。
+3. 按 `project_id`、`publication_id` 与 `items[].dataset` 对齐响应。每项的 `operations` 包含原始观测 `observations`、当前快照 `snapshot`、历史快照 `history`、计数 `aggregate`、耗时观测 `elapsed`、成员求和 `member_sum` 和声明式分析计划 `analysis`。分别读取 `supported`、`code`、`message` 和可选 `field`。例如缺少覆盖列时 `operations.elapsed` 返回 `supported=false`、`code=elapsed_field_missing`、`field=coverage_complete`。仅选择该绑定为起点或终点时才因耗时条件不满足拒绝保存。
+   - HTTP 绑定声明 `member_sum` 或 `analysis` 时，候选和草稿保存分别检查这两项登记。分析声明依赖辅助状态来源时还要检查各来源的分析登记。缺少登记时，候选返回 `source_unconfigured`，保存返回 422。使用 `Accept: application/json` 可从保存响应的 `dataset` 和 `field` 定位 `member_sum`、`analysis` 或 `analysis.state_sources`。发布前会再次检查。
+   - 查看已发布配置时，各操作独立判断。例如成员登记失效，直接求和返回 503 和 `source_unconfigured`，仍可使用符合条件的明细、快照、耗时和分析。已发布分析的能力表示主来源可执行，辅助状态是否齐全请核对当次分析结果。
+4. HTTP 200 允许部分操作受限。请求失败、结果缺项或项目与发布错位时保持“待确认”，按当前输入重试。直接调用不支持的读取返回 422，可按 `observations_unsupported`、`aggregate_unsupported`、`snapshot_unsupported`、`history_unsupported`、`member_sum_unsupported` 定位。耗时计算已受理后，单侧超时返回该侧 `source_timeout`，保留另一侧证据。读取故障或覆盖不足不改写能力。
+
+**OpenAPI 1.30.0** 增加[草稿单数据集试读](#draft-observations)。1.29.1 区分任务访问检查超时和任务不可用。1.29.0 增加[目录类型引用与属性组](#endpoint-type)。1.28.0 增加[分析步骤的来源缺省单位](#bound-unit)。1.27.0 增加[分析结果语义](#result-semantics)。1.26.1 增加发布计划的状态来源清单及各来源的字段漂移详情。1.26.0 增加[组合分析、共同覆盖与指标能力约束](#combined-analysis)。1.25.1 在两期分析的返回值中保留缺失单位为 `null`。读取 `previous_basis.unit` 和 `current_basis.unit` 时须区分空字符串与 null。1.25.0 增加[多状态边界与复合成员键](#state-identity)。1.24.1 明确 ES 快照续页与游标失效响应头。1.24.0 增加[两期比较与变化分解](#published-change)。1.23.0 增加[按发布读取 PG 汇总与 ES 证据](#analysis-sources)，ES 默认固定分页快照。1.22.0 为[按发布分析](#published-analysis)增加复合身份和多级历史归属，保留原单键请求和轨迹独立可知截止。原有接口支持同一 PG 数据集的多套查询模板和按对象计算耗时。
 
 1. 保留可选的 `query_template` 作为默认模板。在 `query_templates` 中另存最多 16 个同绑定内名称唯一的模板。每项包含 `name`、`fields`、可选 `filters`、`generated_sql` 和 `sql`。名称用 1 至 128 个英文字母、数字、点、下划线或短横线，排除单独的 `.` 和 `..`。模板随绑定一起发布。
 2. 在预览和已发布的 `sql-results` 请求体里加 `"template_name":"newest"` 选择命名模板。省略时只查默认模板。显式空字符串或 null 返回 400，找不到指定模板或缺少默认模板返回 422。普通查询允许确认后的手改 SQL，仍须通过模板校验。
@@ -400,6 +527,22 @@ Water 按同一对象、窗口与可见截止并行读取两边。每侧最多�
 成功读到的两侧证据随响应保留，包括绑定 ID、摘要、来源契约和原始观测页。来源只失败一侧时仍返回另一侧的证据。已发布记录缺失或未声明耗时度量时返回 404。
 
 
+<a id="draft-observations"></a>
+### 草稿单数据集试读
+
+保存草稿后，使用同时具有本项目 `directory` 和 `queries` 权限的凭据，调用 `POST /v1/projects/{project}/definitions/{code}/draft/observations/{dataset}`。例如试读项目 P 下 sample 草稿第 2 次修订绑定的 events 数据集。
+
+```http
+POST /v1/projects/P/definitions/sample/draft/observations/events
+Content-Type: application/json
+
+{"revision":2,"object_id":"order","start_us":0,"end_us":10,"as_of_us":20,"limit":2}
+```
+
+1. 传入保存返回的 `revision`、对象、事件区间 `[start_us,end_us)` 和含端点的可见截止 `as_of_us`。时间均为 Unix 微秒。可选 `limit` 为 1 至 20，默认 20。地址、协议、游标都由服务端控制，调用方不能指定。
+2. 检查响应的 `definition_id`、`draft_revision`、`dataset`、`source_ref` 和来源契约或映射 `version`。从 `page` 读取观测及覆盖说明。`truncated=true` 表示来源还有下一页，本次只返回样本，不返回续页游标。该操作不切换发布，不生成发布 ID、发布绑定 ID 或摘要。
+3. 读到的修订与请求不一致时返回 409，重新读取草稿再决定是否重试。未找到草稿或数据集返回 404，仅支持汇总的绑定返回 422。来源未配置返回 503。HTTP 或 ES 上游返回 408、504，或查询预算耗尽时，试读与正式观测查询均返回 504。其他读源失败返回 502。失败时不会改用已发布来源。正式查询继续按发布读取。
+
 ### 草稿耗时试算
 
 `POST /v1/projects/{project}/definitions/{code}/draft/elapsed` 需要同一个项目凭据同时拥有 `directory` 和 `queries` 权限。请求与正式耗时查询的对象及时间字段相同，另传已保存的 `revision`。当前草稿已变化时返回 409，缺耗时声明时返回 422。读取草稿超过查询预算时返回 504，目录不可用时返回 503。
@@ -430,7 +573,7 @@ go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -public
 - `additional_pages` 必须有下一页游标。`incomplete_coverage` 必须给出覆盖不全标志和说明。收到的页均须有绑定标识、摘要、对象和可核对的时间范围。
 - `conflicting_revision` 表示同一记录的某个可见修订有相互矛盾的计算依据。后续更正或撤回不会掩盖旧版冲突。PG 在筛选窗口前发现冲突时，该侧可以没有证据页，不能据此独立复算。
 - 当各版内容一致时，每条记录只取最高可见修订。重复投递不增加候选数，旧版不覆盖更正或撤回。仍有多个有效记录时返回 `ambiguous_observation`。
-- `source_timeout`、`source_failed`、`source_unconfigured`、`binding_unavailable` 和 `page_snapshot_changed` 只能核对错误声明与已返回的证据。返回 `page_snapshot_changed` 或带观测页的 `source_failed` 时，还须保留 1 至 2 个已接受页的计数、原快照引用、待查游标及完整覆盖声明。首个来源页读取失败时可省略观测页，已读页数须为零。工具不访问上游，无法证明故障原因或来源没有漏报记录。
+- `source_timeout`、`source_failed`、`source_unconfigured`、`binding_unavailable`、`binding_integrity_failed` 和 `page_snapshot_changed` 只能核对错误声明与已返回的证据。绑定缺失或完整性检查失败的单侧不得带观测页。返回 `page_snapshot_changed` 或带观测页的 `source_failed`、`source_timeout` 时，还须保留 1 至 2 个已接受页的计数、原快照引用、待查游标及完整覆盖声明。首个来源页读取失败时可省略观测页，已读页数须为零。工具不访问上游，无法证明故障原因或来源没有漏报记录。
 
 **按来源与发布版本复核**
 

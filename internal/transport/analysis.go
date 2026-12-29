@@ -45,7 +45,7 @@ func (d Directory) analyze(store reader) http.HandlerFunc {
 		if queryBindingFailure(ctx, w, r, err) {
 			return
 		}
-		if !resolveAnalysis(w, r, b, &q) {
+		if interfaceFailure(w, r, d.readGate(ctx, project, b.HTTPBinding)) || !resolveAnalysis(w, r, b, &q) {
 			return
 		}
 		def, status := (query{Publication: pub}).resolve(ctx, store, project)
@@ -64,7 +64,7 @@ func (d Directory) analyze(store reader) http.HandlerFunc {
 
 func resolveAnalysis(w http.ResponseWriter, r *http.Request, b catalog.PublishedHTTPBinding, q *workflow.Request) bool {
 	if b.Analysis == nil {
-		fail(w, r, "analysis not declared", 422)
+		respondFailure(w, r, 422, "analysis_unsupported", "analysis not declared", "analysis not declared")
 		return false
 	}
 	if b.Analysis.Includes("timeline") && r.PathValue("timeline_grant") != "yes" {
@@ -93,6 +93,10 @@ func (d Directory) httpAnalysis(r *http.Request, b catalog.PublishedHTTPBinding,
 	}
 	ctx := r.Context()
 	project := r.PathValue("project")
+	if err := d.readGate(ctx, project, b.HTTPBinding); err != nil {
+		part.failure(err, "analysis")
+		return part, err
+	}
 	data, err := d.ObservationSources.ReadAnalysis(ctx, project, b, q)
 	var refs []stateRef
 	var report workflow.Report

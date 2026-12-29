@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/DADAFSAF/water/internal/budget"
@@ -27,47 +26,19 @@ func (d Directory) previewElapsed(w http.ResponseWriter, r *http.Request) {
 	if !d.allowProjectRead(ctx, w, r) {
 		return
 	}
-	draft, err := d.Bindings.ReadProjectDraft(ctx, project, code)
-	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)) {
-		fail(w, r, "draft read timeout", http.StatusGatewayTimeout)
-		return
-	}
-	if bindingFailure(w, r, err) {
-		return
-	}
-	if input.Revision != draft.Revision {
-		bindingFailure(w, r, catalog.ErrConflict)
+	draft, err := d.loadPreviewDraft(ctx, project, code, input.Revision)
+	if err != nil && queryBindingFailure(ctx, w, r, err) {
 		return
 	}
 	if draft.Elapsed == nil {
 		fail(w, r, "draft has no elapsed declaration", 422)
 		return
 	}
-	byDataset := make(map[string]catalog.HTTPBinding, len(draft.HTTP))
-	for _, binding := range draft.HTTP {
-		byDataset[binding.Dataset] = binding
-	}
 	q := input.query()
 	q.Limit = 200
-	read := d.elapsedRead(ctx, project, q)
-	evidence := evaluateElapsed(*draft.Elapsed, q, func(dataset string) elapsedSide {
-		side := elapsedSide{Dataset: dataset}
-		binding, ok := byDataset[dataset]
-		if !ok {
-			for _, b := range draft.Datasets {
-				if b.Dataset == dataset {
-					return d.elapsedPG(ctx, project, q, side, b)
-				}
-			}
-			side.Reason = "binding_unavailable"
-			return side
-		}
-		if ctx.Err() != nil {
-			side.Service, side.Contract = binding.Service, binding.Contract
-			side.Reason = "source_timeout"
-			return side
-		}
-		return read(side, binding)
+	evidence := d.evaluateBound(ctx, project, *draft.Elapsed, q, func(dataset string) (catalog.PublishedSourceBinding, error) {
+		b, err := draftSource(draft, dataset)
+		return catalog.PublishedSourceBinding{SourceBinding: b}, err
 	})
 	writeRun(w, 200, struct {
 		Definition string `json:"definition_id"`

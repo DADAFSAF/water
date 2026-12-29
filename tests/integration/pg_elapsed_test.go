@@ -76,6 +76,12 @@ func TestPGElapsed(t *testing.T) {
 			{58, nil, "conflicting_revision"}, {59, nil, "conflicting_revision"}, {70, nil, "source_failed"}, {25, float64(10), nil},
 		} {
 			body["as_of_us"] = tc.cut
+			body["revision"] = 1
+			preview := h.call(t, "test", "POST", path+"elapsed/draft/elapsed", body, 200)
+			if preview["draft_revision"] != float64(1) || preview["publication_id"] != nil || preview["elapsed_us"] != tc.value || preview["end"].(map[string]any)["reason"] != tc.reason {
+				t.Fatal("draft", tc.cut, preview)
+			}
+			delete(body, "revision")
 			got := h.call(t, "test", "POST", path+id+"/elapsed", body, 200)
 			end := got["end"].(map[string]any)
 			if got["publication_id"] != pub || got["elapsed_us"] != tc.value || end["reason"] != tc.reason || end["binding_id"] == nil || end["binding_digest"] == nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/DADAFSAF/water/internal/catalog"
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/source"
+	"github.com/DADAFSAF/water/internal/source/registry"
 )
 
 const publishedMembersPattern = "POST /v1/projects/{project}/publications/{publication}/member-sums/{dataset}"
@@ -53,11 +54,18 @@ func (d Directory) readPublishedMembers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	b, err := d.Bindings.ReadHTTPBinding(ctx, project, pub, dataset)
+	// The HTTP binding store reports a non-HTTP dataset as an unsupported observation.
+	if errors.Is(err, source.ErrObservationUnsupported) {
+		err = registry.ErrMemberUnsupported
+	}
 	if queryBindingFailure(ctx, w, r, err) {
 		return
 	}
+	if interfaceFailure(w, r, d.readGate(ctx, project, b.HTTPBinding)) {
+		return
+	}
 	if b.MemberSum == nil {
-		fail(w, r, "member sum not declared", 422)
+		respondFailure(w, r, 422, "member_sum_unsupported", "member sum not declared", "member sum not declared")
 		return
 	}
 	d.resolveMembers(ctx, w, r, b, input)
@@ -84,13 +92,12 @@ func (d Directory) resolveMembers(ctx context.Context, w http.ResponseWriter, r 
 
 func (d Directory) fetchMembers(ctx context.Context, w http.ResponseWriter, r *http.Request, b catalog.PublishedHTTPBinding, input publishedMemberInput) {
 	project := r.PathValue("project")
-	reader, err := d.ObservationSources.Resolve(project, b.HTTPBinding)
-	if bindingFailure(w, r, err) {
+	members, err := d.Sources.Members(project, b.HTTPBinding)
+	if errors.Is(err, registry.ErrMemberUnsupported) {
+		unsupportedOperation(w, r, err)
 		return
 	}
-	members, ok := reader.(source.MemberReader)
-	if !ok {
-		fail(w, r, "member source unsupported", 422)
+	if bindingFailure(w, r, err) {
 		return
 	}
 	q := source.MemberQuery{MemberKeys: b.MemberSum.MemberKeys, GroupKeys: b.MemberSum.GroupKeys, GroupKey: input.GroupKey, Path: input.Path, Project: project, Dataset: b.Dataset, Contract: b.Contract, Measure: b.MemberSum.Measure, Unit: b.MemberSum.Unit,

@@ -16,6 +16,10 @@ func (d Directory) matchDirectory(ctx context.Context, w http.ResponseWriter, r 
 		fail(w, r, "invalid directory filter", 400)
 		return false
 	}
+	if ctx.Err() != nil {
+		fail(w, r, "directory filter lookup timeout", http.StatusGatewayTimeout)
+		return false
+	}
 	if m == 0 && e == 0 {
 		return true
 	}
@@ -24,13 +28,19 @@ func (d Directory) matchDirectory(ctx context.Context, w http.ResponseWriter, r 
 		return false
 	}
 	project := r.PathValue("project")
+	var err error
 	if e == 0 {
-		_, err := d.Store.ReadModule(ctx, project, m)
-		return !directoryFailure(w, r, err)
+		_, err = d.Store.ReadModule(ctx, project, m)
+	} else {
+		var owner int64
+		owner, err = d.Store.EndpointModule(ctx, project, e)
+		if err == nil && m != 0 && owner != m {
+			err = catalog.ErrDirectoryNotFound
+		}
 	}
-	owner, err := d.Store.EndpointModule(ctx, project, e)
-	if err == nil && m != 0 && owner != m {
-		err = catalog.ErrDirectoryNotFound
+	if lookupInterrupted(ctx, err) {
+		fail(w, r, "directory filter lookup timeout", http.StatusGatewayTimeout)
+		return false
 	}
 	return !directoryFailure(w, r, err)
 }

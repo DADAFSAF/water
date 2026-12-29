@@ -97,12 +97,12 @@ func deliveryVerifier(t *testing.T, base, root string) func(*testing.T, bool) {
 func deliveryHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/start" {
-			_, _ = w.Write([]byte(`{"object_id":"x","existence":"present","coverage":{"complete":true},"items":[{"object_id":"x","record_id":"s","revision":1,"occurred_at_us":1,"available_at_us":2}]}`))
+			_, _ = w.Write([]byte(`{"object_id":"x","existence":"present","coverage":{"complete":true},"items":[{"object_id":"x","record_id":"s","revision":1,"occurred_at_us":1,"available_at_us":2,"retracted":false}]}`))
 			return
 		}
 		var items json.RawMessage
 		err := db.QueryRowContext(r.Context(), `SELECT json_agg(json_build_object('record_id',id,'object_id','x',
-   'revision',1,'occurred_at_us',happened,'available_at_us',9) ORDER BY seq) FROM deliveries`).Scan(&items)
+   'revision',1,'occurred_at_us',happened,'available_at_us',9,'retracted',false) ORDER BY seq) FROM deliveries`).Scan(&items)
 		if err != nil || r.URL.Path != "/stop" {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return

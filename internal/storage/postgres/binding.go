@@ -62,9 +62,10 @@ func bindingDigests(d *catalog.BoundDraft) map[string]string {
 }
 
 type httpMapping struct {
-	Contract  string                 `json:"contract"`
-	MemberSum *catalog.MemberSumSpec `json:"member_sum,omitempty"`
-	Analysis  *workflow.Plan         `json:"analysis,omitempty"`
+	Projection *catalog.Projection    `json:"projection,omitempty"`
+	Contract   string                 `json:"contract"`
+	MemberSum  *catalog.MemberSumSpec `json:"member_sum,omitempty"`
+	Analysis   *workflow.Plan         `json:"analysis,omitempty"`
 }
 
 func restoreHTTP(b *catalog.HTTPBinding, raw []byte, digest string) error {
@@ -72,6 +73,7 @@ func restoreHTTP(b *catalog.HTTPBinding, raw []byte, digest string) error {
 	if !jsoncheck.Decode(raw, &mapping, catalog.BindingNull) {
 		return catalog.ErrInvalidBinding
 	}
+	b.Projection = mapping.Projection
 	b.Contract, b.MemberSum, b.Analysis = mapping.Contract, mapping.MemberSum, mapping.Analysis
 	if !b.Valid() || bindingDigest(*b) != digest {
 		return catalog.ErrInvalidBinding
@@ -81,7 +83,7 @@ func restoreHTTP(b *catalog.HTTPBinding, raw []byte, digest string) error {
 
 func publishHTTPBindings(ctx context.Context, tx *sql.Tx, version string, bindings catalog.BoundDraft, digests map[string]string) error {
 	for _, b := range bindings.HTTP {
-		mapping, err := json.Marshal(httpMapping{b.Contract, b.MemberSum, b.Analysis})
+		mapping, err := json.Marshal(httpMapping{b.Projection, b.Contract, b.MemberSum, b.Analysis})
 		if err != nil {
 			return err
 		}
@@ -95,39 +97,16 @@ func publishHTTPBindings(ctx context.Context, tx *sql.Tx, version string, bindin
 	return nil
 }
 
-// Only the selected digest is checked on a data read. Full release reads
-// additionally validate that no other dataset was lost or added.
-const bindingIntegritySQL = `COALESCE(b.capabilities->'read_only'='true'::jsonb
- AND (NOT (v.validation ? 'binding_digests')
- OR v.validation->'binding_digests'->>b.dataset_code=b.digest),false)`
-
-// ReadHTTPBinding resolves one dataset against a publication in its original scope.
+// ReadHTTPBinding preserves the legacy HTTP-only lookup for specialized readers.
 func (s Store) ReadHTTPBinding(ctx context.Context, scope, pub, dataset string) (catalog.PublishedHTTPBinding, error) {
-	var b catalog.PublishedHTTPBinding
-	var matches int
-	var intact bool
-	var adapter string
-	var mapping []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT b.id,b.dataset_code,b.source_ref,b.resource_ref,b.mapping,b.digest,`+bindingIntegritySQL+`,count(*) OVER (),b.adapter
-    FROM publications p JOIN definition_versions v ON v.id=p.version_id JOIN bindings b ON b.version_id=p.version_id AND b.scope_ref=p.scope_ref
-    WHERE p.scope_ref=$1 AND p.id=$2 AND b.dataset_code=$3 LIMIT 1`, scope, pub, dataset).
-		Scan(&b.ID, &b.Dataset, &b.Service, &b.Path, &mapping, &b.Digest, &intact, &matches, &adapter)
-	if errors.Is(err, sql.ErrNoRows) {
-		return catalog.PublishedHTTPBinding{}, catalog.ErrBindingNotFound
-	}
+	row, err := s.readStoredBinding(ctx, scope, pub, dataset)
 	if err != nil {
 		return catalog.PublishedHTTPBinding{}, err
 	}
-	if !intact || matches != 1 {
-		return catalog.PublishedHTTPBinding{}, catalog.ErrInvalidBinding
-	}
-	if adapter != "http" {
+	if row.http == nil {
 		return catalog.PublishedHTTPBinding{}, source.ErrObservationUnsupported
 	}
-	if restoreHTTP(&b.HTTPBinding, mapping, b.Digest) != nil {
-		return catalog.PublishedHTTPBinding{}, catalog.ErrInvalidBinding
-	}
-	return b, nil
+	return catalog.PublishedHTTPBinding{ID: row.id, Digest: row.digest, HTTPBinding: *row.http}, nil
 }
 
 // ReadElapsedSpec resolves elapsed-time roles by immutable publication and scope.
@@ -189,4 +168,23 @@ func decodeStoredDraft(raw []byte, dst *draft) bool {
 		dst.Bindings.HTTP = []catalog.HTTPBinding{}
 	}
 	return dst.Bindings.Validate() == nil
+}
+
+// PublicationBindings reads the requested revision before taking publication locks.
+func (s Store) PublicationBindings(ctx context.Context, scope, id string, revision int64) (catalog.BoundDraft, error) {
+	var raw []byte
+	var rev int64
+	err := s.DB.QueryRowContext(ctx, `SELECT draft_rev,draft FROM definitions WHERE id=$1 AND namespace=$2 AND draft->'bindings'->>'scope'=$2`, id, scope).Scan(&rev, &raw)
+	var stored draft
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return catalog.BoundDraft{}, catalog.ErrProjectDraftNotFound
+	case err != nil:
+		return catalog.BoundDraft{}, err
+	case rev != revision:
+		return catalog.BoundDraft{}, catalog.ErrConflict
+	case !decodeStoredDraft(raw, &stored) || stored.Bindings == nil || stored.Bindings.Scope != scope:
+		return catalog.BoundDraft{}, catalog.ErrInvalidBinding
+	}
+	return *stored.Bindings, nil
 }

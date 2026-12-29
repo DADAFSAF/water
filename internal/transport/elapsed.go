@@ -14,22 +14,25 @@ import (
 	"github.com/DADAFSAF/water/internal/core/model"
 	waterquery "github.com/DADAFSAF/water/internal/query"
 	"github.com/DADAFSAF/water/internal/source"
+	"github.com/DADAFSAF/water/internal/source/httpobs"
 	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
+	"github.com/DADAFSAF/water/internal/source/registry"
 )
 
 const elapsedPattern = "POST /v1/projects/{project}/publications/{publication}/elapsed"
 const currentElapsedPattern = "POST /v1/projects/{project}/definitions/{definition}/elapsed"
 
 type elapsedSide struct {
-	Adapter  string       `json:"adapter,omitempty"`
-	Dataset  string       `json:"dataset"`
-	Binding  string       `json:"binding_id,omitempty"`
-	Digest   string       `json:"binding_digest,omitempty"`
-	Service  string       `json:"service,omitempty"`
-	Contract string       `json:"contract,omitempty"`
-	Page     *source.Page `json:"page,omitempty"`
-	Pages    int          `json:"pages_read,omitempty"`
-	Reason   string       `json:"reason,omitempty"`
+	Adapter  string             `json:"adapter,omitempty"`
+	Dataset  string             `json:"dataset"`
+	Binding  string             `json:"binding_id,omitempty"`
+	Digest   string             `json:"binding_digest,omitempty"`
+	Service  string             `json:"service,omitempty"`
+	Contract string             `json:"contract,omitempty"`
+	Page     *source.Page       `json:"page,omitempty"`
+	Pages    int                `json:"pages_read,omitempty"`
+	Drift    *source.FieldDrift `json:"drift,omitempty"`
+	Reason   string             `json:"reason,omitempty"`
 	at       int64
 }
 
@@ -67,7 +70,7 @@ func (d Directory) measureElapsed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, err := d.Bindings.ReadElapsedSpec(ctx, project, publication)
-	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)) {
+	if err != nil && lookupInterrupted(ctx, err) {
 		fail(w, r, "published elapsed declaration read timeout", http.StatusGatewayTimeout)
 		return
 	}
@@ -80,9 +83,11 @@ func (d Directory) measureElapsed(w http.ResponseWriter, r *http.Request) {
 	}
 	q := input.query()
 	q.Limit = 200
-	read := d.elapsedRead(ctx, project, q)
-	evidence := evaluateElapsed(spec, q, func(dataset string) elapsedSide {
-		return d.readElapsedSide(ctx, project, publication, dataset, q, read)
+	evidence := d.evaluateBound(ctx, project, spec, q, func(dataset string) (catalog.PublishedSourceBinding, error) {
+		if err := ctx.Err(); err != nil {
+			return catalog.PublishedSourceBinding{}, err
+		}
+		return d.Bindings.ReadSourceBinding(ctx, project, publication, dataset)
 	})
 	writeRun(w, 200, elapsedResult{Publication: publication, elapsedEvidence: evidence})
 }
@@ -111,77 +116,102 @@ func evaluateElapsed(spec catalog.ElapsedSpec, q source.Query, read func(string)
 	return result
 }
 
-func (d Directory) readElapsedSide(ctx context.Context, project, publication, dataset string, q source.Query, read elapsedRead) elapsedSide {
-	side := elapsedSide{Dataset: dataset}
-	if ctx.Err() != nil {
-		side.Reason = "source_timeout"
-		return side
-	}
-	binding, err := d.Bindings.ReadHTTPBinding(ctx, project, publication, dataset)
-	if errors.Is(err, source.ErrObservationUnsupported) && ctx.Err() == nil {
-		var pg catalog.PublishedDatasetBinding
-		pg, err = d.Bindings.ReadDatasetBinding(ctx, project, publication, dataset)
-		if err == nil {
-			side.Binding, side.Digest = pg.ID, pg.Digest
-			return d.elapsedPG(ctx, project, q, side, pg.DatasetBinding)
-		}
-	}
-	if err != nil {
-		side.Reason = "binding_unavailable"
-		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			side.Reason = "source_timeout"
-		}
-		return side
-	}
-	side.Binding, side.Digest = binding.ID, binding.Digest
-	if ctx.Err() != nil {
-		side.Service, side.Contract = binding.Service, binding.Contract
-		side.Reason = "source_timeout"
-		return side
-	}
-	return read(side, binding.HTTPBinding)
+type elapsedLookup func(string) (catalog.PublishedSourceBinding, error)
+type elapsedRead func(elapsedSide, catalog.SourceBinding) elapsedSide
+type observationReadKey struct{ adapter, service, path, contract string }
+
+func (d Directory) evaluateBound(ctx context.Context, project string, spec catalog.ElapsedSpec, q source.Query, lookup elapsedLookup) elapsedEvidence {
+	read := d.elapsedRead(ctx, project, q)
+	return evaluateElapsed(spec, q, func(dataset string) elapsedSide { return readElapsedSide(ctx, dataset, lookup, read) })
 }
 
-type elapsedRead func(elapsedSide, catalog.HTTPBinding) elapsedSide
-
-type observationReadKey struct{ service, path, contract string }
+func readElapsedSide(ctx context.Context, dataset string, lookup elapsedLookup, read elapsedRead) elapsedSide {
+	side := elapsedSide{Dataset: dataset}
+	b, err := lookup(dataset)
+	if err == nil && b.Dataset == dataset {
+		side.Binding, side.Digest = b.ID, b.Digest
+		side.Service, side.Contract = b.SourceRef, b.Version
+		if b.Adapter != "http" {
+			side.Adapter = b.Adapter
+		} else if h, err := b.HTTP(); err == nil && strings.HasPrefix(h.Path, httpobs.ToolPath) {
+			side.Adapter = "mcp"
+		}
+		if ctx.Err() == nil {
+			return read(side, b.SourceBinding)
+		}
+	}
+	switch {
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		side.Reason = "source_timeout"
+	case errors.Is(err, catalog.ErrBindingIntegrity), err == nil && b.Dataset != dataset:
+		side.Reason = "binding_integrity_failed"
+	default:
+		side.Reason = "binding_unavailable"
+	}
+	return side
+}
 
 func (d Directory) elapsedRead(ctx context.Context, project string, q source.Query) elapsedRead {
 	var mu sync.Mutex
 	loads := make(map[observationReadKey]func() (waterquery.ObservationPages, error))
-	return func(side elapsedSide, binding catalog.HTTPBinding) elapsedSide {
-		side.Service, side.Contract = binding.Service, binding.Contract
-		if d.ObservationSources == nil {
-			side.Reason = "source_unconfigured"
+	return func(side elapsedSide, b catalog.SourceBinding) elapsedSide {
+		var issue *interfaceIssue
+		if errors.As(d.sourceGate(ctx, project, b), &issue) {
+			side.Reason = issue.Code
 			return side
 		}
-		reader, err := d.ObservationSources.Resolve(project, binding)
+		reader, path, err := d.Sources.Elapsed(project, b)
 		if err != nil {
+			var limit *registry.Restriction
 			side.Reason = "source_unconfigured"
+			if side.fieldIssue(err) {
+				side.Reason = "field_drift"
+			} else if errors.As(err, &limit) {
+				side.Reason = limit.Code
+			} else if errors.Is(err, catalog.ErrInvalidBinding) {
+				side.Reason = "source_config_invalid"
+			}
 			return side
 		}
-		key := observationReadKey{binding.Service, binding.Path, binding.Contract}
-		mu.Lock()
-		load := loads[key]
-		if load == nil {
-			load = sync.OnceValues(func() (waterquery.ObservationPages, error) {
-				return waterquery.ReadObservationPages(ctx, reader, q, 3)
-			})
-			loads[key] = load
+		load := func() (waterquery.ObservationPages, error) { return waterquery.ReadObservationPages(ctx, reader, q, 3) }
+		if path != "" {
+			key := observationReadKey{b.Adapter, b.SourceRef, path, b.Version}
+			mu.Lock()
+			if loads[key] == nil {
+				loads[key] = sync.OnceValues(load)
+			}
+			load = loads[key]
+			mu.Unlock()
 		}
-		mu.Unlock()
 		pages, err := load()
 		return elapsedReadResult(side, pages, err, q.AsOfUS)
 	}
 }
 
+func (side *elapsedSide) fieldIssue(err error) bool {
+	var issue *source.FieldDrift
+	if !errors.As(err, &issue) {
+		return false
+	}
+	detail := *issue
+	detail.Dataset, detail.Metric = side.Dataset, "elapsed"
+	side.Drift = &detail
+	return true
+}
+
 func elapsedReadResult(side elapsedSide, pages waterquery.ObservationPages, err error, cutoff int64) elapsedSide {
 	side.Page, side.Pages = pages.Page, pages.Count
+	var toolErr httpobs.ToolError
 	// Classify the completed read using its own error. The shared deadline
 	// can expire while the caller is processing an already accepted page.
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		side.Reason = "source_timeout"
+	case errors.As(err, &toolErr):
+		side.Reason = string(toolErr)
+		side.fieldIssue(err)
+	case side.fieldIssue(err):
+		side.Reason = "source_failed" // Preserve legacy read failure and return the field diagnosis.
 	case errors.Is(err, pgsource.ErrAggregateUnconfigured):
 		side.Reason = "source_unconfigured"
 	case errors.Is(err, source.ErrElapsedConflict):
@@ -202,37 +232,18 @@ func elapsedEvent(page source.Page, cutoff int64) (int64, string) {
 		return 0, "object_absent"
 	case page.Next != "":
 		return 0, "additional_pages"
-	case !*page.Coverage.Complete:
+	case page.Coverage.Complete == nil || !*page.Coverage.Complete:
 		return 0, "incomplete_coverage"
 	case page.Existence == "unknown" && len(page.Items) == 0:
 		return 0, "object_unknown"
 	}
 	candidates := make([]metric.ElapsedCandidate, 0, len(page.Items))
 	for _, r := range page.Items {
+		if r.RetractionUnknown {
+			return 0, "retraction_unknown"
+		}
 		candidates = append(candidates, metric.ElapsedCandidate{ID: r.ID, Revision: r.Revision,
 			OccurredUS: *r.Occurred, AvailableUS: *r.Available, Retracted: r.Retracted})
 	}
 	return metric.SelectElapsedEvent(candidates, cutoff)
-}
-
-func (d Directory) elapsedPG(ctx context.Context, project string, q source.Query, side elapsedSide, b catalog.DatasetBinding) elapsedSide {
-	side.Adapter = "postgres"
-	side.Service, side.Contract = b.Source, b.Version
-	if ctx.Err() != nil {
-		side.Reason = "source_timeout"
-		return side
-	}
-	if d.CountSources == nil {
-		side.Reason = "source_unconfigured"
-		return side
-	}
-	page, err := d.CountSources.ElapsedPage(ctx, project, b, q)
-	if err != nil {
-		// A completed revision check remains conclusive even if the other side exhausts the budget.
-		if ctx.Err() != nil && !errors.Is(err, source.ErrElapsedConflict) {
-			err = ctx.Err()
-		}
-		return elapsedReadResult(side, waterquery.ObservationPages{}, err, q.AsOfUS)
-	}
-	return elapsedReadResult(side, waterquery.ObservationPages{Page: &page, Count: 1}, nil, q.AsOfUS)
 }

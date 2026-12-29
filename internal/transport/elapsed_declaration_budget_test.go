@@ -22,6 +22,37 @@ type elapsedDeclarationProbe struct {
 	delayed bool
 }
 
+type delayedPublication struct {
+	BindingStore
+	calls int
+}
+
+func (p *delayedPublication) ActivePublication(ctx context.Context, _, _ string, _ time.Time) (string, error) {
+	p.calls++
+	<-ctx.Done()
+	return "", catalog.ErrNoActivePublication
+}
+
+func TestInterruptedPublicationSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := new(delayedPublication)
+		d := Directory{Bindings: store}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		for _, target := range []readTarget{{definition: declarationID}, {publication: declarationID}} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(ctx, "POST", "/", nil)
+			if _, ok := d.pinRead(ctx, w, r, target, time.Now()); ok || w.Code != 504 || store.calls != 0 {
+				t.Errorf("canceled selection: ok=%t status=%d lookups=%d", ok, w.Code, store.calls)
+			}
+		}
+		out, elapsed := requestPublishedElapsed(t, d, "definitions")
+		if out.Code != 504 || elapsed != budget.Query || !strings.Contains(out.Body.String(), "gateway_timeout") {
+			t.Fatal(out.Code, elapsed, out.Body.String())
+		}
+	})
+}
+
 const declarationID = "11111111-1111-1111-1111-111111111111"
 
 func (elapsedDeclarationProbe) ActivePublication(context.Context, string, string, time.Time) (string, error) {
@@ -54,7 +85,7 @@ func TestPublishedElapsedDeclarationErrors(t *testing.T) {
 		{"timeout", nil, http.StatusGatewayTimeout, "gateway_timeout", budget.Query},
 		{"driver error at deadline", errors.New("query interrupted"), http.StatusGatewayTimeout, "gateway_timeout", budget.Query},
 		{"missing", catalog.ErrElapsedNotFound, http.StatusNotFound, "not_found", 0},
-		{"unavailable", errors.New("catalog down"), http.StatusServiceUnavailable, "service_unavailable", 0},
+		{"unavailable", errors.New("catalog down"), http.StatusServiceUnavailable, "catalog_unavailable", 0},
 	} {
 		for _, kind := range []string{"publications", "definitions"} {
 			t.Run(kind+"/"+tc.name, func(t *testing.T) {

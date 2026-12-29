@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/DADAFSAF/water/internal/requestid"
+
 	"github.com/DADAFSAF/water/internal/budget"
 	"github.com/DADAFSAF/water/internal/jsoncheck"
 	"github.com/DADAFSAF/water/internal/source"
@@ -110,6 +112,7 @@ func (r Reader) exchange(ctx context.Context, method, endpoint string, body []by
 	if r.credential != "" {
 		req.Header.Set("Authorization", "ApiKey "+r.credential)
 	}
+	requestid.Attach(req)
 	resp, err := r.client.Do(req)
 	if err != nil {
 		var transport *url.Error
@@ -120,12 +123,20 @@ func (r Reader) exchange(ctx context.Context, method, endpoint string, body []by
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		if r.pit != nil && resp.StatusCode == 404 && endpoint == r.pit.searchURL() {
-			return nil, source.ErrInvalidCursor
-		}
-		return nil, fmt.Errorf("search returned HTTP %d", resp.StatusCode)
+		return nil, r.statusError(endpoint, resp.StatusCode)
 	}
 	return resp, nil
+}
+
+func (r Reader) statusError(endpoint string, status int) error {
+	switch {
+	case status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:
+		return fmt.Errorf("search returned HTTP %d: %w", status, context.DeadlineExceeded)
+	case status == http.StatusNotFound && r.pit != nil && endpoint == r.pit.searchURL():
+		return source.ErrInvalidCursor
+	default:
+		return fmt.Errorf("search returned HTTP %d", status)
+	}
 }
 
 func decodeSearch(body io.Reader) (searchResponse, error) {

@@ -96,10 +96,11 @@ func (p *stateRef) failure(err error, metric string) {
 
 func (d Directory) analysisCount(ctx context.Context, b catalog.PublishedDatasetBinding, i analysisInput, project string, now int64) analysisPart {
 	p := newPart(b)
-	if d.CountSources == nil {
+	binding, err := b.SourceBinding()
+	if err != nil {
 		return p
 	}
-	reader, err := d.CountSources.Resolve(project, b.DatasetBinding)
+	reader, err := d.Sources.Aggregate(project, binding)
 	if err != nil {
 		p.failure(err, "aggregate")
 		return p
@@ -115,10 +116,11 @@ func (d Directory) analysisCount(ctx context.Context, b catalog.PublishedDataset
 
 func (d Directory) analysisEvidence(ctx context.Context, b catalog.PublishedDatasetBinding, i analysisInput, project, pub string) analysisPart {
 	p := newPart(b)
-	if d.SearchSources == nil {
+	binding, err := b.SourceBinding()
+	if err != nil {
 		return p
 	}
-	reader, err := d.SearchSources.Resolve(project, b.DatasetBinding)
+	reader, err := d.Sources.Observation(project, binding)
 	if err != nil {
 		p.failure(err, "evidence")
 		return p

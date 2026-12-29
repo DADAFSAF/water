@@ -18,12 +18,14 @@ type operation struct {
 }
 
 var commands = map[string]string{
+	"model capabilities": "checkSourceCapabilities", "model published-capabilities": "readPublishedCapabilities",
 	"model history": "listDefinitionReleases", "model inspect": "inspectDefinitionRelease", "model rollback": "rollbackDefinition",
 	"endpoints preview": "importEndpoints", "endpoints import": "importEndpoints",
 	"template generate": "generatePGTemplate", "template preview": "previewPGTemplate",
 	"contract": "getContract", "catalog": "listElapsedPublications",
 	"model show": "readProjectDraft", "model import": "saveProjectDraft",
 	"model preview": "previewElapsedDraft", "model publish": "publishProjectDraft",
+	"model preview-observations":        "previewDraftObservations",
 	"query --mode analysis":             "runPublishedAnalysis",
 	"query --mode published-member-sum": "readPublishedMemberSum",
 	"query --mode property-history":     "inspectPropertyHistory",
@@ -111,17 +113,34 @@ func commandPath(id, pattern string, args []string) (string, error) {
 	if id == "listElapsedPublications" {
 		return catalogPath(pattern, args)
 	}
-	if id != "listDefinitionReleases" || len(args) != 3 {
+	if id != "listDefinitionReleases" {
 		return bindPath(pattern, args)
 	}
-	path, err := bindPath(pattern, args[:2])
-	if err != nil {
-		return "", err
+	return historyPath(pattern, args)
+}
+
+func historyPath(pattern string, args []string) (string, error) {
+	params := url.Values{}
+	if len(args) >= 4 && args[len(args)-2] == "--request-id" {
+		id := args[len(args)-1]
+		if strings.TrimSpace(id) == "" || len(id) > 128 {
+			return "", errors.New("invalid publication request ID")
+		}
+		params.Set("request_id", id)
+		args = args[:len(args)-2]
 	}
-	if args[2] == "" {
-		return "", errors.New("empty publication cursor")
+	if len(args) == 3 {
+		if args[2] == "" || args[2] == "--request-id" {
+			return "", errors.New("empty publication cursor")
+		}
+		params.Set("before", args[2])
+		args = args[:2]
 	}
-	return path + "?before=" + url.QueryEscape(args[2]), nil
+	path, err := bindPath(pattern, args)
+	if err != nil || len(params) == 0 {
+		return path, err
+	}
+	return path + "?" + params.Encode(), nil
 }
 
 // catalogPath keeps pagination explicit so a caller can replay one page at a time.

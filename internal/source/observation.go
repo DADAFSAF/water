@@ -3,6 +3,7 @@ package source
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -22,6 +23,7 @@ type ObservationReader interface {
 
 // Query selects one object in [StartUS, EndUS) at an inclusive visibility cutoff.
 type Query struct {
+	SinglePage             bool   `json:"-"` // Do not retain a server-side paging session for a sample.
 	ImplicitLimit          bool   `json:"-"` // A continuation can inherit the original page size.
 	BindingScope           string `json:",omitempty"`
 	ObjectID               string
@@ -33,17 +35,20 @@ type Query struct {
 
 // Record contains a source revision. Both clocks use Unix microseconds.
 type Record struct {
-	ID           string `json:"record_id"`
-	ObjectID     string `json:"object_id"`
-	Revision     int    `json:"revision"`
-	Occurred     *int64 `json:"occurred_at_us"`
-	Available    *int64 `json:"available_at_us"`
-	Retracted    bool   `json:"retracted"`
-	State        string `json:"state,omitempty"`
-	Message      string `json:"message,omitempty"`
-	ModuleID     string `json:"module_id,omitempty"`
-	EndpointID   string `json:"endpoint_id,omitempty"`
-	EndpointName string `json:"endpoint_name,omitempty"`
+	ID                string           `json:"record_id"`
+	ObjectID          string           `json:"object_id"`
+	Revision          int              `json:"revision"`
+	Occurred          *int64           `json:"occurred_at_us"`
+	Available         *int64           `json:"available_at_us"`
+	RetractionUnknown bool             `json:"retraction_unknown,omitempty"`
+	SourceModuleID    *json.RawMessage `json:"source_module_id,omitempty"`
+	SourceEndpointID  *json.RawMessage `json:"source_endpoint_id,omitempty"`
+	Retracted         bool             `json:"retracted"`
+	State             string           `json:"state,omitempty"`
+	Message           string           `json:"message,omitempty"`
+	ModuleID          string           `json:"module_id,omitempty"`
+	EndpointID        string           `json:"endpoint_id,omitempty"`
+	EndpointName      string           `json:"endpoint_name,omitempty"`
 }
 
 // Coverage reports completeness of the requested interval, independently of pagination.

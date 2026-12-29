@@ -49,12 +49,20 @@ func (d Directory) readSnapshot(w http.ResponseWriter, r *http.Request) {
 	if !d.allowProjectRead(ctx, w, r) {
 		return
 	}
-	reader, binding, err := d.resolveObservation(ctx, r.PathValue("project"), pub, dataset)
+	b, err := d.publishedSource(ctx, r.PathValue("project"), pub, dataset)
+	if queryBindingFailure(ctx, w, r, err) {
+		return
+	}
+	if interfaceFailure(w, r, d.sourceGate(ctx, r.PathValue("project"), b.SourceBinding)) {
+		return
+	}
+	reader, err := d.Sources.Snapshot(r.PathValue("project"), b.SourceBinding, q.AtUS != nil)
+	if errors.Is(err, source.ErrSnapshotUnsupported) || errors.Is(err, source.ErrSnapshotHistoryUnsupported) {
+		unsupportedOperation(w, r, err)
+		return
+	}
 	if !queryBindingFailure(ctx, w, r, err) {
-		deliverSnapshot(ctx, w, r, q, snapshotResponse{
-			Publication: pub, Dataset: dataset, Binding: binding.ID, Digest: binding.Digest,
-			Service: binding.Service, Contract: binding.Contract, At: q.AtUS, AsOf: q.AsOfUS,
-		}, reader)
+		deliverSnapshot(ctx, w, r, q, snapshotResponse{Publication: pub, Dataset: dataset, Binding: b.ID, Digest: b.Digest, Service: b.SourceRef, Contract: b.Version, At: q.AtUS, AsOf: q.AsOfUS}, reader)
 	}
 }
 
@@ -62,19 +70,14 @@ func (input snapshotRequest) valid() bool {
 	return model.ValidIdentityText(input.Object) && len(input.Object) <= 512 && (input.At.value != nil || input.AsOf.value == nil)
 }
 
-func deliverSnapshot(ctx context.Context, w http.ResponseWriter, r *http.Request, q source.SnapshotQuery, out snapshotResponse, reader source.ObservationReader) {
-	snapshots, supported := reader.(source.SnapshotReader)
-	if !supported {
-		fail(w, r, source.ErrSnapshotUnsupported.Error(), 422)
-		return
-	}
+func deliverSnapshot(ctx context.Context, w http.ResponseWriter, r *http.Request, q source.SnapshotQuery, out snapshotResponse, snapshots source.SnapshotReader) {
 	snapshot, err := snapshots.ReadSnapshot(ctx, q)
 	switch {
 	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
 		fail(w, r, "snapshot source timeout", 504)
 	case errors.Is(err, source.ErrSnapshotUnsupported) || errors.Is(err, source.ErrSnapshotHistoryUnsupported):
-		fail(w, r, err.Error(), 422)
-	case writeDrift(w, r, err, 502, "snapshot"):
+		unsupportedOperation(w, r, err)
+	case writeDrift(w, r, err, 502, "snapshot"), toolFailure(w, r, err):
 		return
 	case err != nil:
 		fail(w, r, "snapshot source failed", 502)

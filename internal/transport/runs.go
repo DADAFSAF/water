@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,25 +19,45 @@ func RunAccess(store reader, clients []Client, history *task.History) task.Autho
 	for _, c := range clients {
 		allowed[owner{c.Name, c.Scope}] = c.Evolution
 	}
-	return func(ctx context.Context, g task.Grant) bool {
+	return func(ctx context.Context, g task.Grant) error {
 		if !allowed[owner{g.Client, g.Scope}] {
-			return false
+			return task.ErrUnavailable
 		}
 		if g.Publication != "" {
-			if store == nil {
-				return false
-			}
-			if _, err := store.Read(ctx, g.Scope, g.Publication); err != nil {
-				return false
+			if err := checkRunPublication(ctx, store, g); err != nil {
+				return err
 			}
 		}
-		if g.Dataset == "" {
-			return g.BindingDigest == ""
+		if g.Dataset == "" && g.BindingDigest == "" {
+			return nil
 		}
-		return history != nil && history.Client == g.Client && history.Scope == g.Scope &&
-			history.Publication == g.Publication && history.Dataset == g.Dataset &&
-			history.BindingDigest == g.BindingDigest && history.CheckAccess != nil && history.CheckAccess(ctx)
+		if g.Dataset == "" || history == nil || history.Client != g.Client || history.Scope != g.Scope ||
+			history.Publication != g.Publication || history.Dataset != g.Dataset ||
+			history.BindingDigest != g.BindingDigest || history.CheckAccess == nil {
+			return task.ErrUnavailable
+		}
+		return history.CheckAccess(ctx)
 	}
+}
+
+func checkRunPublication(ctx context.Context, store reader, g task.Grant) error {
+	if store == nil {
+		return task.ErrUnavailable
+	}
+	_, err := store.Read(ctx, g.Scope, g.Publication)
+	if errors.Is(err, sql.ErrNoRows) {
+		return task.ErrUnavailable
+	}
+	return err
+}
+
+func runAccessFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if lookupInterrupted(r.Context(), err) {
+		respondFailure(w, r, 504, "run_access_timeout", "run access timeout", "run access timeout")
+		return
+	}
+	const message = "run access check unavailable, retry with the original key or run ID"
+	respondFailure(w, r, 503, "run_access_unavailable", message, message)
 }
 
 func asyncKey(r *http.Request) (string, bool) {
@@ -62,16 +83,18 @@ func submitRun(w http.ResponseWriter, r *http.Request, runs *task.Runner, key st
 		w.Header().Set("Location", "/v1/runs/"+id)
 		w.Header().Set("Preference-Applied", "respond-async")
 		writeRun(w, http.StatusAccepted, map[string]string{"run_id": id})
-	case errors.Is(r.Context().Err(), context.DeadlineExceeded):
-		fail(w, r, "run admission timeout", http.StatusGatewayTimeout)
+	case lookupInterrupted(r.Context(), err):
+		runAccessFailure(w, r, err)
 	case errors.Is(err, task.ErrKeyConflict):
 		fail(w, r, "request key conflict", http.StatusConflict)
 	case errors.Is(err, task.ErrCapacity):
 		fail(w, r, "run capacity reached", http.StatusTooManyRequests)
 	case errors.Is(err, task.ErrRequest):
 		fail(w, r, "invalid run input", http.StatusBadRequest)
-	default:
+	case errors.Is(err, task.ErrUnavailable):
 		fail(w, r, "run unavailable", http.StatusForbidden)
+	default:
+		runAccessFailure(w, r, err)
 	}
 }
 
@@ -92,8 +115,8 @@ func runStatus(runs *task.Runner, cancel bool) http.HandlerFunc {
 		defer stop()
 		id := r.PathValue("id")
 		snapshot, err := lookup(ctx, r.PathValue("client"), r.PathValue("scope"), id)
-		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			fail(w, r, "run access timeout", http.StatusGatewayTimeout)
+		if err != nil && (lookupInterrupted(ctx, err) || !errors.Is(err, task.ErrUnavailable)) {
+			runAccessFailure(w, r.WithContext(ctx), err)
 			return
 		}
 		if err != nil {

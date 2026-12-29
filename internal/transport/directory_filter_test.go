@@ -5,8 +5,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/DADAFSAF/water/internal/budget"
 	"github.com/DADAFSAF/water/internal/catalog"
 	pg "github.com/DADAFSAF/water/internal/source/postgres"
 )
@@ -35,6 +37,56 @@ func (p *directoryProbe) EndpointModule(_ context.Context, project string, endpo
 type bindingProbe struct {
 	BindingStore
 	reads int
+}
+
+type interruptedDirectory struct {
+	DirectoryStore
+	calls int
+}
+
+func (p *interruptedDirectory) ReadModule(ctx context.Context, _ string, _ int64) (catalog.Module, error) {
+	p.calls++
+	<-ctx.Done()
+	return catalog.Module{}, catalog.ErrDirectoryNotFound
+}
+
+func (p *interruptedDirectory) EndpointModule(ctx context.Context, _ string, _ int64) (int64, error) {
+	p.calls++
+	<-ctx.Done()
+	return 1, nil
+}
+
+func TestDirectoryFilterSharedDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store, bindings := new(interruptedDirectory), new(bindingProbe)
+		d := Directory{Store: store, Bindings: bindings, CountSources: new(pg.CountRegistry)}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "POST", "/", nil)
+		if d.matchDirectory(ctx, w, req, map[string]string{"endpoint_id": "101"}) || w.Code != 504 || store.calls != 0 {
+			t.Errorf("canceled request: status=%d lookups=%d", w.Code, store.calls)
+		}
+		for _, tc := range []struct{ path, body string }{
+			{"/counts/rows", `{"start_us":0,"end_us":10,"module_id":"1"}`},
+			{"/sql-results/rows", `{"start_us":0,"end_us":10,"page":1,"page_size":1,"filters":{"module_id":"2","endpoint_id":"101"}}`},
+		} {
+			before := store.calls
+			out, elapsed := requestDefinitionRead(t, d, tc.path, tc.body)
+			if out.Code != 504 || elapsed != budget.Query || !strings.Contains(out.Body.String(), "gateway_timeout") || bindings.reads != 0 || store.calls != before+1 {
+				t.Errorf("%s: %d %s elapsed=%s bindings=%d directory=%d", tc.path, out.Code, out.Body, elapsed, bindings.reads, store.calls-before)
+			}
+		}
+		d.Store = new(directoryProbe)
+		fresh := httptest.NewRequest("POST", "/", nil)
+		fresh.SetPathValue("project", "A")
+		if !d.matchDirectory(fresh.Context(), httptest.NewRecorder(), fresh, map[string]string{"module_id": "1", "endpoint_id": "101"}) {
+			t.Fatal("valid directory filter blocked after timeout")
+		}
+		if out, _ := requestDefinitionRead(t, d, "/counts/rows", `{"start_us":0,"end_us":10,"module_id":"1"}`); out.Code != 404 || bindings.reads != 0 {
+			t.Fatal("unexpected directory failure after recovery", out.Code, out.Body)
+		}
+	})
 }
 
 func (p *bindingProbe) ActivePublication(context.Context, string, string, time.Time) (string, error) {
@@ -151,4 +203,8 @@ func TestDirectoryInputBeforeProjectLookup(t *testing.T) {
 			t.Errorf("%s %s %s: status=%d lookups=%d", tc.method, tc.path, tc.body, w.Code, lookups)
 		}
 	}
+}
+func (p *bindingProbe) ReadSourceBinding(context.Context, string, string, string) (catalog.PublishedSourceBinding, error) {
+	p.reads++
+	return catalog.PublishedSourceBinding{}, catalog.ErrBindingNotFound
 }

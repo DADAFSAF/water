@@ -22,7 +22,7 @@ func TestDirectoryEvidenceUsesSourceFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		var row source.Record
-		if err := r.directoryFields(h, &row); err != nil || row.ModuleID != "17" || row.EndpointID != "101" || row.EndpointName != test.wantName {
+		if err := r.directoryFields(h, &row); err != nil || row.ModuleID != "17" || row.EndpointID != "101" || row.EndpointName != test.wantName || row.SourceModuleID == nil || string(*row.SourceModuleID) != "17" || row.SourceEndpointID == nil || string(*row.SourceEndpointID) != `"101"` {
 			t.Fatal(row, err)
 		}
 	}

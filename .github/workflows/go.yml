@@ -7,6 +7,9 @@ jobs:
     name: Water Go checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GOPRIVATE: github.com/DADAFSAF/yi,github.com/DADAFSAF/yxqdlkaf-sdk
+      GOWORK: 'off'
     services:
       postgres:
         image: postgres:18
@@ -26,6 +29,22 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Download pinned private Go modules
+        env:
+          READ_TOKEN: ${{ secrets.STACK_READ_TOKEN }}
+        run: |
+          set -eu
+          if [[ -n "$READ_TOKEN" ]]; then
+            auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            export GIT_CONFIG_COUNT=2
+            export GIT_CONFIG_KEY_0=http.https://github.com/DADAFSAF/yi.extraheader
+            export GIT_CONFIG_KEY_1=http.https://github.com/DADAFSAF/yxqdlkaf-sdk.extraheader
+            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+            export GIT_CONFIG_VALUE_1="$GIT_CONFIG_VALUE_0"
+          fi
+          unset READ_TOKEN
+          go mod download github.com/DADAFSAF/yi github.com/DADAFSAF/yxqdlkaf-sdk/mcp-sdk/go
       - name: Validate API and examples
         run: |
           python3 -m venv "$RUNNER_TEMP/contract"

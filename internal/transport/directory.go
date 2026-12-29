@@ -12,7 +12,9 @@ import (
 	"github.com/DADAFSAF/water/internal/core/semantic"
 	"github.com/DADAFSAF/water/internal/source/elasticsearch"
 	"github.com/DADAFSAF/water/internal/source/httpobs"
+	"github.com/DADAFSAF/water/internal/source/infra"
 	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
+	"github.com/DADAFSAF/water/internal/source/registry"
 )
 
 // DirectoryStore provides project-scoped directory operations.
@@ -31,11 +33,13 @@ type DirectoryStore interface {
 
 // Directory enables registration backed by an authoritative project lookup.
 type Directory struct {
+	Sources            *registry.Registry
 	Store              DirectoryStore
 	Bindings           BindingStore
 	ObservationSources *httpobs.Registry
 	SearchSources      *elasticsearch.Registry
 	CountSources       *pgsource.CountRegistry
+	ProjectLookup      func(context.Context, string) (infra.Registration, error)
 	ProjectExists      func(context.Context, string) (bool, error)
 }
 
@@ -203,13 +207,13 @@ func directoryFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 	}
 	switch {
 	case errors.Is(err, catalog.ErrDirectoryNotFound):
-		fail(w, r, "directory record not found", 404)
+		codedFailure(w, r, 404, "directory_not_found", "directory record not found")
 	case errors.Is(err, catalog.ErrEndpointType):
-		fail(w, r, "invalid endpoint type publication or attributes", 400)
+		codedFailure(w, r, 400, "endpoint_type_invalid", "invalid endpoint type publication or attributes")
 	case errors.Is(err, catalog.ErrDirectoryPeriod):
-		fail(w, r, "endpoint period must be within module period", 400)
+		codedFailure(w, r, 400, "endpoint_period_invalid", "endpoint period must be within module period")
 	default:
-		fail(w, r, "directory unavailable", 503)
+		catalogFailure(w, r, err)
 	}
 	return true
 }
