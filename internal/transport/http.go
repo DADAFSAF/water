@@ -119,8 +119,10 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 	mux.Handle("POST /v1/queries", keys.protect(observations))
 	mux.Handle("POST /v1/timeline", keys.protect(readTimeline(store)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = requestid.Start(r, w)
-		mux.ServeHTTP(w, directory.withProject(r))
+		scoped := directory.withProject(requestid.Start(r, w))
+		mux.ServeHTTP(w, scoped)
+		// ServeMux records the matched route on the request it receives.
+		r.Pattern = scoped.Pattern
 	})
 }
 
