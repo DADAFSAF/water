@@ -7,7 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -88,6 +90,32 @@ def publish_once(source: Path, destination: Path) -> None:
         pass
 
 
+def progress(stage: str, started: float) -> None:
+    elapsed = time.monotonic() - started
+    print(f"water release: {stage} elapsed={elapsed:.2f}s", file=sys.stderr, flush=True)
+
+
+def private_access_failed(diagnostic: bytes) -> bool:
+    reasons = (
+        b"authentication failed",
+        b"could not read username",
+        b"repository not found",
+        b"404 not found",
+        b"403 forbidden",
+        b"401 unauthorized",
+        b"410 gone",
+        b"disabled by govcs",
+        b"no such file or directory",
+        b"the system cannot find the path specified",
+        b"the system cannot find the file specified",
+        b"module lookup disabled by goproxy=off",
+    )
+    return any(
+        b"github.com/dadafsaf/" in line and any(reason in line for reason in reasons)
+        for line in diagnostic.splitlines()
+    )
+
+
 def prepare_dependencies(executable: str, architecture: str) -> dict[str, str]:
     """Resolve only the target's imports before building in offline mode."""
     private = "github.com/DADAFSAF/yi,github.com/DADAFSAF/yxqdlkaf-sdk"
@@ -99,9 +127,17 @@ def prepare_dependencies(executable: str, architecture: str) -> dict[str, str]:
         GOWORK="off",
         GIT_TERMINAL_PROMPT="0",
     )
-    env["GOPRIVATE"] = ",".join(filter(None, [env.get("GOPRIVATE"), private]))
+    inherited = env.get("GOPRIVATE", "")
+    for key in ("GOPRIVATE", "GONOSUMDB", "GONOPROXY"):
+        # Infra's trusted module proxy serves private imports without Git fallback.
+        if key == "GONOPROXY" and env.get(key) == "none":
+            continue
+        prefixes = (env.get(key) or inherited).split(",") + private.split(",")
+        env[key] = ",".join(dict.fromkeys(filter(None, prefixes)))
     command = [executable, "list", "-mod=readonly", "-deps", "./cmd/waterd"]
+    started = time.monotonic()
     for attempt in range(2):
+        progress(f"dependencies attempt={attempt + 1}", started)
         try:
             result = subprocess.run(  # noqa: S603
                 command,
@@ -118,21 +154,15 @@ def prepare_dependencies(executable: str, architecture: str) -> dict[str, str]:
                 raise RuntimeError("release_dependency_timeout") from None
             continue
         if not result.returncode:
+            progress("dependencies_resolved", started)
             return dict(env, GOPROXY="off", GONOPROXY="none")
         diagnostic = result.stderr.lower()
+        if private_access_failed(diagnostic):
+            raise RuntimeError("release_private_module_access_failed")
         if b"timeout" in diagnostic or b"deadline exceeded" in diagnostic:
             if attempt == 0:
                 continue
             raise RuntimeError("release_dependency_timeout")
-        if b"github.com/dadafsaf/" in diagnostic and any(
-            item in diagnostic
-            for item in (
-                b"authentication failed",
-                b"could not read username",
-                b"repository not found",
-            )
-        ):
-            raise RuntimeError("release_private_module_access_failed")
         raise RuntimeError("release_dependency_resolution_failed")
     raise RuntimeError("release_dependency_timeout")
 
@@ -140,6 +170,7 @@ def prepare_dependencies(executable: str, architecture: str) -> dict[str, str]:
 def build(architecture: str) -> Path:
     if architecture not in {"amd64", "arm64"}:
         raise ValueError("release_architecture_invalid")
+    started = time.monotonic()
     project_id = os.environ.get("INFRA_RELEASE_PROJECT_ID", "water")
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", project_id):
         raise ValueError("release_project_id_invalid")
@@ -161,9 +192,12 @@ def build(architecture: str) -> Path:
             manifest_path, release_fields(project_id, revision, architecture, digest)
         )
         verify_source(revision)
+        progress("artifact_reused", started)
         return target
     build_env = prepare_dependencies(executable, architecture)
     with tempfile.TemporaryDirectory(dir=output) as temporary:
+        compile_started = time.monotonic()
+        progress("compile", started)
         binary = Path(temporary) / "app"
         subprocess.run(  # noqa: S603 -- fixed Go build argv and declared target, no shell
             [
@@ -181,6 +215,7 @@ def build(architecture: str) -> Path:
             env=build_env,
             stdin=subprocess.DEVNULL,
         )
+        progress("compiled", compile_started)
         verify_source(revision)
         digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         fields = release_fields(project_id, revision, architecture, digest)
@@ -194,6 +229,7 @@ def build(architecture: str) -> Path:
             raise ValueError("existing_release_invalid")
         publish_once(pending, manifest_path)
         verify_manifest(manifest_path, fields)
+    progress("artifact_verified", started)
     return target
 
 

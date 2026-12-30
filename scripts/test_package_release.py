@@ -15,6 +15,31 @@ import package_release as release
 
 
 class DependencyTest(unittest.TestCase):
+    def test_infra_proxy_and_private_checksums(self) -> None:
+        policy = {
+            "GOPROXY": "https://modules.example.invalid/go",
+            "GONOPROXY": "none",
+            "GONOSUMDB": "github.com/DADAFSAF/yi",
+            "GOVCS": "*:off",
+        }
+        with (
+            patch.dict(os.environ, policy),
+            patch.object(
+                release.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["go"], 0, stderr=b""),
+            ) as run,
+        ):
+            offline = release.prepare_dependencies("go", "amd64")
+            env = run.call_args.kwargs["env"]
+            for key in ("GOPROXY", "GONOPROXY", "GOVCS"):
+                self.assertEqual(env[key], policy[key])
+            self.assertEqual(
+                env["GONOSUMDB"],
+                "github.com/DADAFSAF/yi,github.com/DADAFSAF/yxqdlkaf-sdk",
+            )
+            self.assertEqual(offline["GOPROXY"], "off")
+
     def test_retry_only_timeouts(self) -> None:
         timeout = subprocess.TimeoutExpired("go", 90)
         ok = subprocess.CompletedProcess(["go"], 0, stderr=b"")
@@ -26,8 +51,37 @@ class DependencyTest(unittest.TestCase):
             self.assertEqual(env["GOWORK"], "off")
             self.assertIn("github.com/DADAFSAF/yxqdlkaf-sdk", env["GOPRIVATE"])
 
+    def test_missing_private_offline_input(self) -> None:
+        for reason in (
+            b"no such file or directory",
+            b"the system cannot find the path specified",
+            b"module lookup disabled by goproxy=off",
+        ):
+            with self.subTest(reason=reason):
+                self.assertTrue(
+                    release.private_access_failed(b"github.com/dadafsaf/yi: " + reason)
+                )
+                self.assertFalse(
+                    release.private_access_failed(b"public.example/module: " + reason)
+                )
+
     def test_failure_before_publication(self) -> None:
         for diagnostic, code, calls in [
+            (
+                b"github.com/DADAFSAF/yi: 404 Not Found\ni/o timeout",
+                "release_private_module_access_failed",
+                1,
+            ),
+            (
+                b"github.com/DADAFSAF/yxqdlkaf-sdk/mcp-sdk/go: 403 Forbidden",
+                "release_private_module_access_failed",
+                1,
+            ),
+            (
+                b"go: downloading github.com/DADAFSAF/yi\npublic: 404 Not Found",
+                "release_dependency_resolution_failed",
+                1,
+            ),
             (b"i/o timeout", "release_dependency_timeout", 2),
             (
                 b"github.com/DADAFSAF/yi authentication failed: secret",

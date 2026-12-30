@@ -1,6 +1,6 @@
 module github.com/DADAFSAF/water
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/DADAFSAF/yxqdlkaf-sdk/mcp-sdk/go v0.1.0

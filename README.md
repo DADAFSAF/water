@@ -106,7 +106,7 @@ Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -Headers @{Auth
 
 旧 PostgreSQL 连接串可保留 `gssencmode=disable`，驱动初始化时移除该兼容参数，其他 GSS 加密模式会报错。TLS 仍由原连接配置控制。升级前请核对[按请求编号查询发布历史的列级授权](doc/external/README.md#release-recovery)。
 
-构建机应能只读访问 Yi 和公共 MCP SDK。打包脚本先按目标架构解析依赖，每次最长 90 秒，超时重试一次。遇到 `release_private_module_access_failed` 检查私有仓库凭据，遇到 `release_dependency_timeout` 检查网络，其他解析失败检查模块和校验和。依赖就绪后离线构建。
+构建机应能只读访问 Yi 和公共 MCP SDK。打包脚本先按目标架构解析依赖，每次最长 90 秒，超时重试一次。遇到 `release_private_module_access_failed` 检查私有模块是否已挂载、受信代理是否提供锁定版本，以及读取授权，遇到 `release_dependency_timeout` 检查网络，其他解析失败检查模块和校验和。依赖就绪后离线构建。
 
 时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。单令牌对应一个受信任调用范围。多调用方使用 WATER_CLIENTS 替代 WATER_TOKEN 和 WATER_SCOPE，见[独立授权与客户端生成](doc/external/clients.md)。启动后通过 /docs 浏览接口，通过 /openapi.json 下载契约。
 
@@ -155,6 +155,10 @@ Water 的 release-manifest/1 按打包器输出的字段集合验收，拒绝重
 
 [停止服务](cmd/waterd/shutdown.go)时，`SIGTERM` 或中断信号会取消 HTTP 请求上下文，停止接收新连接。HTTP 最多等待 5 秒，随后关闭剩余连接。接着等待已发出的就绪查询返回，取消未结束的异步任务，等待工作线程退出后释放连接池。5 秒仅是 HTTP 关闭预算。重启后旧任务回执失效，需要重新提交。强制终止进程无法执行这段清理。
 
+Infra 隔离构建使用控制端 `go-module-proxy.json` 中的 `water` 条目。受信代理需同时提供公开模块和 `go.mod` 锁定的两个私有模块，`private_modules` 应包含 `github.com/DADAFSAF/yi` 与 `github.com/DADAFSAF/yxqdlkaf-sdk/mcp-sdk/go`。保留控制端注入的代理和禁止直接访问 Git 的策略，不把凭据放进项目。若使用离线输入，需提前准备两个模块及其依赖。仅设置私有前缀不能让代理获得源码。工具链按 `.go-version` 预置到控制端，避免冷构建临时下载。
+
+排查候选构建慢时查看打包器标准错误中的 `dependencies`、`compile` 与 `artifact_verified`。命中已有合格制品只显示 `artifact_reused`。此计时不含控制端克隆源码、安装工具链和目标机操作。
+
 在 Infra 登记项目 water，选择含 [infra-deploy.yml](infra-deploy.yml) 的提交和目标机器。构建端读取 .go-version 并执行 `python scripts/package_release.py --arch amd64`，生成 Linux 静态程序及 release-manifest/1。首次启动前完成建库和环境注入。例如在目标机为 platform-water.service 准备 systemd drop-in，内容如下。环境文件由管理员保管，权限 0600，每行一个变量，禁止把密钥放入部署声明或 Git。加载配置后重启服务并验证 /readyz 返回 200。
 
 ```ini
@@ -164,7 +168,7 @@ EnvironmentFile=/etc/water/water.env
 
 ## 本地验证
 
-在仓库根目录使用 [go.mod](go.mod) 声明的 Go 1.26.10 或兼容工具链。首次运行需能下载模块或已有本地缓存。
+在仓库根目录使用 [go.mod](go.mod) 声明的 Go 1.26.12 或兼容工具链。首次运行需能下载模块或已有本地缓存。
 
 ```sh
 go mod download
