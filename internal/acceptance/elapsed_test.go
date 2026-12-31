@@ -112,7 +112,7 @@ func TestVerifierRejectsAmbiguousEvidence(t *testing.T) {
 				_, _ = io.WriteString(w, <-responses)
 			}))
 			defer srv.Close()
-			v, err := NewElapsedVerifier(srv.URL, "P", testPublication, strings.Repeat("a", 32))
+			v, err := NewElapsedVerifier(srv.URL, "P", testPublication)
 			if err != nil {
 				t.Fatal(err)
 			}

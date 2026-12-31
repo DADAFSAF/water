@@ -129,11 +129,11 @@ func verifyTemplateHTTP(t *testing.T, store postgres.Store, r *pg.CountRegistry,
 	t.Helper()
 	token := strings.Repeat("a", 32)
 	d := transport.Directory{Store: store, Bindings: store, CountSources: r, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
-	h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: token, Directory: true, Queries: true}}, nil, nil, nil)}
+	h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: token, Scope: "P", Directory: true, Queries: true}}, nil, nil, nil)}
 	prefix := "/v1/projects/P/"
 	offline := d
 	offline.CountSources = nil
-	clients := []transport.Client{{Name: "reader", Scope: "P", Token: token, Directory: true, Queries: true}}
+	clients := []transport.Client{{Name: token, Scope: "P", Directory: true, Queries: true}}
 	absent := datasetHTTP{offline.Routes(store, nil, clients, nil, nil, nil)}
 	input := map[string]any{"binding": b, "fields": b.Query.Fields}
 	absent.call(t, token, "POST", prefix+"sql-templates/generate", input, 503)

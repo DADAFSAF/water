@@ -41,10 +41,12 @@ func (s listingServer) send(ctx context.Context, body []byte, key string) (out s
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Prefer", "respond-async")
 	req.Header.Set("Idempotency-Key", key)
 	start := time.Now()
+	// A legacy caller may still send a secret. Never echo it.
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		out.err = err
@@ -406,7 +408,7 @@ func (s listingServer) holdUpload(t *testing.T, body []byte) (func() task.Result
 	if err = conn.SetDeadline(time.Now().Add(9 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = fmt.Fprintf(conn, "POST /v1/tasks/evolution HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", addr, s.token, len(body))
+	_, err = fmt.Fprintf(conn, "POST /v1/tasks/evolution HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", addr, len(body))
 	if err != nil {
 		t.Fatal(err)
 	}

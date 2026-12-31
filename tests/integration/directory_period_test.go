@@ -24,9 +24,9 @@ func TestDirectoryEndpointPeriod(t *testing.T) {
 			ProjectID: "demo", Name: "retired", Period: catalog.Period{From: time.UnixMicro(10), To: &end},
 		})
 		requireDirectorySQL(t, err)
-		token := strings.Repeat("a", 32)
+
 		directory := transport.Directory{Store: store, ProjectExists: func(_ context.Context, id string) (bool, error) { return id == "demo", nil }}
-		h := directory.Routes(store, nil, []transport.Client{{Name: "test", Scope: "demo", Token: token, Directory: true}}, nil, nil, nil)
+		h := directory.Routes(store, nil, []transport.Client{{Name: "test", Scope: "demo", Directory: true}}, nil, nil, nil)
 		for _, tc := range []struct {
 			period string
 			want   int
@@ -40,7 +40,7 @@ func TestDirectoryEndpointPeriod(t *testing.T) {
 			path := fmt.Sprintf("/v1/projects/demo/modules/%d/endpoints", parent)
 			body := `{"name":"historical","method":"GET","path":"/example",` + tc.period + `}`
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-			req.Header.Set("Authorization", "Bearer "+token)
+
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			if w.Code != tc.want {

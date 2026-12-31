@@ -21,7 +21,6 @@ const { chromium, expect } = load("@playwright/test");
 const { createServer } = await import(pathToFileURL(load.resolve("vite")).href);
 const env = process.env;
 const base = "http://127.0.0.1:" + env.WATER_LOCAL_PORT;
-const token = env.WATER_LOCAL_TOKEN;
 const project = env.WATER_LOCAL_PROJECT;
 const def = env.WATER_SMOKE_DEFINITION;
 const countsPath = `/v1/projects/${project}/definitions/${def}/counts/requests`;
@@ -32,7 +31,7 @@ function invokeCLI(args, input) {
     encoding: "utf8",
     timeout: 12000,
     windowsHide: true,
-    env: { ...env, WATER_BASE_URL: base, WATER_TOKEN: token },
+    env: { ...env, WATER_BASE_URL: base },
   });
   if (proc.error) throw proc.error;
   return proc;
@@ -46,7 +45,6 @@ function cli(args, input) {
 
 async function http(path, input, asyncRun = false) {
   const headers = {
-    Authorization: "Bearer " + token,
     "Content-Type": "application/json",
   };
   if (asyncRun) {

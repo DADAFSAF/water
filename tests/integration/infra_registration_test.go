@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,12 +58,12 @@ func verifyRegistration(t *testing.T, origin, id string) {
 	}
 	withCatalog(t, func(t *testing.T, _ *sql.DB, store postgres.Store) {
 		d := transport.Directory{Store: store, Bindings: store, ProjectExists: projects.Exists}
-		client := transport.Client{Name: "probe", Token: strings.Repeat("r", 32), Scope: id, Directory: true}
+		client := transport.Client{Name: "probe", Scope: id, Directory: true}
 		h := d.Routes(store, nil, []transport.Client{client}, nil, nil, nil)
 		path := "/v1/projects/" + id + "/modules"
 		api := datasetHTTP{h}
-		created := api.call(t, client.Token, http.MethodPost, path, map[string]any{"name": "water-probe", "active_from_us": 0}, 201)
-		got := api.call(t, client.Token, http.MethodGet, path+"/"+recordID(t, created), nil, 200)
+		created := api.call(t, client.Name, http.MethodPost, path, map[string]any{"name": "water-probe", "active_from_us": 0}, 201)
+		got := api.call(t, client.Name, http.MethodGet, path+"/"+recordID(t, created), nil, 200)
 		if got["name"] != "water-probe" || got["id"] != created["id"] {
 			t.Fatal("module readback mismatch")
 		}
@@ -104,12 +103,12 @@ func TestInfraRegistrationContractRecovery(t *testing.T) {
 	requireDirectorySQL(t, err)
 	withCatalog(t, func(t *testing.T, db *sql.DB, store postgres.Store) {
 		d := transport.Directory{Store: store, Bindings: store, ProjectExists: projects.Exists}
-		client := transport.Client{Name: "probe", Token: strings.Repeat("r", 32), Scope: "P", Directory: true}
+		client := transport.Client{Name: "probe", Scope: "P", Directory: true}
 		api := datasetHTTP{d.Routes(store, nil, []transport.Client{client}, nil, nil, nil)}
 		path := "/v1/projects/P/modules"
 		body := map[string]any{"name": "water-probe", "active_from_us": 0}
 		for i, status := range []int{503, 503, 404, 503, 503} {
-			got := api.call(t, client.Token, "POST", path, body, status)
+			got := api.call(t, client.Name, "POST", path, body, status)
 			want := []string{"project_identity_mismatch", "project_unavailable", "project_not_found", "project_unavailable", "project_lookup_timeout"}
 			if got["code"] != want[i] {
 				t.Fatal(i, got)
@@ -120,8 +119,8 @@ func TestInfraRegistrationContractRecovery(t *testing.T) {
 				t.Fatal("wrote a module without confirming project identity")
 			}
 		}
-		created := api.call(t, client.Token, "POST", path, body, 201)
-		got := api.call(t, client.Token, "GET", path+"/"+recordID(t, created), nil, 200)
+		created := api.call(t, client.Name, "POST", path, body, 201)
+		got := api.call(t, client.Name, "GET", path+"/"+recordID(t, created), nil, 200)
 		if calls.Load() != 7 {
 			t.Fatalf("unexpected implicit retry or cached decision: %d registration reads", calls.Load())
 		}

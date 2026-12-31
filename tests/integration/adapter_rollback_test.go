@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -24,10 +23,10 @@ import (
 	"github.com/DADAFSAF/water/internal/transport"
 )
 
-var adapterToken = strings.Repeat("a", 32)
+const adapterToken = "writer"
 
 func adapterHTTP(d transport.Directory, store postgres.Store) datasetHTTP {
-	clients := []transport.Client{{Name: "writer", Scope: "P", Token: adapterToken, Directory: true, Queries: true}}
+	clients := []transport.Client{{Name: "writer", Scope: "P", Directory: true, Queries: true}}
 	return datasetHTTP{d.Routes(store, nil, clients, nil, nil, nil)}
 }
 
@@ -44,7 +43,7 @@ func adapterCLI(t *testing.T, h datasetHTTP) func(any, ...string) map[string]any
 		raw, err := json.Marshal(body)
 		requireDirectorySQL(t, err)
 		c := exec.CommandContext(t.Context(), bin, args...)
-		c.Env = append(os.Environ(), "WATER_BASE_URL="+server.URL, "WATER_TOKEN="+adapterToken)
+		c.Env = append(os.Environ(), "WATER_BASE_URL="+server.URL)
 		c.Stdin = bytes.NewReader(raw)
 		var diagnostics bytes.Buffer
 		c.Stderr = &diagnostics

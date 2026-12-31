@@ -10,7 +10,7 @@ import (
 )
 
 func TestPublishedExamples(t *testing.T) {
-	h := Handler(nil, nil, "demo", "example")
+	h := Handler(nil, nil, "demo")
 	for path, file := range map[string]string{"queries": "facts-request", "timeline": "request"} {
 		body, err := os.ReadFile("../../testdata/lifecycle/" + file + ".json")
 		if err != nil {
@@ -21,7 +21,7 @@ func TestPublishedExamples(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := httptest.NewRequest("POST", "/v1/"+path, bytes.NewReader(body))
-		r.Header.Set("Authorization", "Bearer example")
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		var expected, actual any

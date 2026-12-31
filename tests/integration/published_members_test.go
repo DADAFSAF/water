@@ -151,7 +151,7 @@ func TestPublishedMemberRead(t *testing.T) {
 		if spec := release.HTTP[0].MemberSum; spec == nil || spec.Measure != "quantity" || spec.Unit != "件" {
 			t.Fatal(release.HTTP)
 		}
-		clients := []transport.Client{{Token: "query", Scope: "demo", Queries: true}, {Token: "admin", Scope: "demo", Directory: true}}
+		clients := []transport.Client{{Name: "query", Scope: "demo", Queries: true}, {Name: "admin", Scope: "demo", Directory: true}}
 		h := datasetHTTP{d.Routes(store, nil, clients, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/member-sums/population"
 		body := map[string]any{"group_id": "G", "membership_at_us": 10, "sample_at_us": 20, "as_of_us": 30}
@@ -220,7 +220,7 @@ func TestPublishedMemberPaths(t *testing.T) {
 				{From: "entry", To: "group", Forward: "viewer", Inverse: "viewed"},
 			}, Paths: [][]string{{"viewer"}, {"owner"}}}
 		_, pub := publishMembers(t, store, "", routing)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/member-sums/population"
 		body := map[string]any{"group_id": "G", "membership_at_us": 10, "sample_at_us": 20, "as_of_us": 30}
 		choices := h.call(t, "query", "POST", path, body, 409)

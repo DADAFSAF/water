@@ -20,15 +20,15 @@ func TestPropertyHistoryHTTP(t *testing.T) {
 	if err = json.Unmarshal(data, &q); err != nil {
 		t.Fatal(err)
 	}
-	handler := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}, {Token: "deny", Directory: true}})
-	call := func(token string, status int) propertyOutput {
+	handler := Routes(missing{t}, nil, []Client{{Name: "ok", Queries: true}, {Name: "deny", Directory: true}})
+	call := func(clientName string, status int) propertyOutput {
 		t.Helper()
 		body, err := json.Marshal(q)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest("POST", "/v1/queries/property-history", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+token)
+		req = WithClient(req, clientName)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		if w.Code != status {
@@ -144,14 +144,14 @@ func TestPropertyHistoryNullFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}})
+	h := Routes(missing{t}, nil, []Client{{Name: "ok", Queries: true}})
 	for _, field := range []string{`"retracted":null`, `"null":null`, `"change":null`, `"text":null,"null":true`, `"unexpected":true`, `"null":true`} {
 		body := strings.Replace(string(raw), `"change": false`, field, 1)
 		if strings.Contains(field, `"null":true`) {
 			body = strings.Replace(body, `"text": "waiting",`, "", 1)
 		}
 		req := httptest.NewRequest("POST", "/v1/queries/property-history", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer ok")
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		want := 400
@@ -165,7 +165,7 @@ func TestPropertyHistoryNullFields(t *testing.T) {
 }
 
 func TestPropertyDeclarationOptions(t *testing.T) {
-	h := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}})
+	h := Routes(missing{t}, nil, []Client{{Name: "ok", Queries: true}})
 	const body = `{"subject":{"Namespace":"lab","TypeCode":"unit","Key":[{"Name":"id","Value":"01"}]},
     "at_us":0,"as_of_us":0,"records":[],"property":{"Name":"code","Type":{"Code":"code","Kind":"integer"}}}`
 	for _, tc := range []struct {
@@ -183,7 +183,7 @@ func TestPropertyDeclarationOptions(t *testing.T) {
 	} {
 		input := strings.Replace(body, tc.field, tc.option+","+tc.field, 1)
 		req := httptest.NewRequest("POST", "/v1/queries/property-history", strings.NewReader(input))
-		req.Header.Set("Authorization", "Bearer ok")
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		if w.Code != tc.want {

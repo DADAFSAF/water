@@ -41,11 +41,11 @@ func TestDirectoryHTTP(t *testing.T) {
 		projects, err := infra.NewProjects(authority.URL)
 		requireDirectorySQL(t, err)
 		clients := []transport.Client{
-			{Name: "writer", Scope: "Infra-P01", Token: strings.Repeat("a", 32), Directory: true, Queries: true},
-			{Name: "missing", Scope: "missing", Token: strings.Repeat("b", 32), Directory: true},
-			{Name: "offline", Scope: "offline", Token: strings.Repeat("c", 32), Directory: true},
-			{Name: "reader", Scope: "Infra-P01", Token: strings.Repeat("d", 32), Timeline: true},
-			{Name: "peer", Scope: "Infra-P02", Token: strings.Repeat("e", 32), Directory: true, Queries: true},
+			{Name: "writer", Scope: "Infra-P01", Directory: true, Queries: true},
+			{Name: "missing", Scope: "missing", Directory: true},
+			{Name: "offline", Scope: "offline", Directory: true},
+			{Name: "reader", Scope: "Infra-P01", Timeline: true},
+			{Name: "peer", Scope: "Infra-P02", Directory: true, Queries: true},
 		}
 		sources, calls := directoryObservationSource(t)
 		d := transport.Directory{Store: store, Bindings: store, ProjectExists: projects.Exists, ObservationSources: sources}
@@ -54,7 +54,7 @@ func TestDirectoryHTTP(t *testing.T) {
 			t.Helper()
 			r := httptest.NewRequest(method, path, strings.NewReader(body))
 			if token != "" {
-				r.Header.Set("Authorization", "Bearer "+token)
+				r = transport.WithClient(r, token)
 			}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
@@ -69,12 +69,12 @@ func TestDirectoryHTTP(t *testing.T) {
 		}
 		const modules = "/v1/projects/Infra-P01/modules"
 		const form = `{"name":"orders","active_from_us":0}`
-		token := clients[0].Token
-		req("POST", modules, "", form, 401)
-		req("POST", modules, clients[3].Token, form, 403)
+		token := clients[0].Name
+		req("POST", modules, "", form, 403)
+		req("POST", modules, clients[3].Name, form, 403)
 		req("POST", "/v1/projects/missing/modules", token, form, 403)
-		req("POST", "/v1/projects/missing/modules", clients[1].Token, form, 404)
-		req("POST", "/v1/projects/offline/modules", clients[2].Token, form, 503)
+		req("POST", "/v1/projects/missing/modules", clients[1].Name, form, 404)
+		req("POST", "/v1/projects/offline/modules", clients[2].Name, form, 503)
 		m := req("POST", modules, token, form, 201)
 		module := modules + "/" + recordID(t, m)
 		req("GET", module, token, "", 200)
@@ -88,9 +88,9 @@ func TestDirectoryHTTP(t *testing.T) {
 		}
 		verifyDirectoryPages(t, store, req, token, recordID(t, m), recordID(t, e))
 		verifyImportPeriod(t, req, token, module)
-		verifyBindingAPI(t, req, token, clients[4].Token, calls)
+		verifyBindingAPI(t, req, token, clients[4].Name, calls)
 		verifyLegacyDraftIsolation(t, store, req, token)
-		verifyReleaseSwitch(t, req, token, clients[4].Token, func(enabled bool) {
+		verifyReleaseSwitch(t, req, token, clients[4].Name, func(enabled bool) {
 			d.ObservationSources = nil
 			if enabled {
 				d.ObservationSources = sources

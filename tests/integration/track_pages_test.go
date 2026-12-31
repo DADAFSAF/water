@@ -51,7 +51,7 @@ INSERT INTO listing_log
  FROM generate_series(1,9979) i;
 GRANT SELECT ON track_coverage TO `+f.role)
 	requireDirectorySQL(t, err)
-	client := transport.Client{Name: "reader", Scope: "demo", Token: strings.Repeat("x", 32), Evolution: true}
+	client := transport.Client{Name: "reader", Scope: "demo", Evolution: true}
 	pub := publishListing(t, store, "listing", "", 1)
 	b := f.bindListing(t, store, client, pub, listingMapping+"coverage_relation: track_coverage\n")
 	for _, cut := range []int64{100, 101, 105, 100} {
@@ -97,7 +97,7 @@ func (b listingBinding) trackResponse(t *testing.T, cut int64) *httptest.Respons
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodPost, "/v1/tasks/evolution", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+b.client.Token)
+
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json")
 	w := httptest.NewRecorder()

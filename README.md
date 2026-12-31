@@ -90,14 +90,16 @@ GRANT USAGE ON SCHEMA public TO water_reader;
 GRANT SELECT ON public.publications, public.definition_versions TO water_reader;
 ```
 
-通过私有环境注入 `WATER_DSN`（pgx 连接串，指定 dbname=water 与只读账号）、`WATER_SCOPE`（固定的发布范围）、`WATER_TOKEN`（随机密钥，至少 32 字节）。服务默认仅监听本机 127.0.0.1:8096。远程调用经 HTTPS 反向代理转发，避免通过明文网络传输令牌。可用 `WATER_LISTEN` 调整监听地址，Infra 探针仍需能从回环地址访问。
+通过私有环境注入 `WATER_DSN`（pgx 连接串，指定 dbname=water 与最小权限账号），单项目时，项目或发布范围由配置文件的 `scope` 或环境变量 `WATER_SCOPE` 指定。服务默认仅监听 127.0.0.1:8096。`WATER_LISTEN` 仅接受回环 IP 和端口。Water 不验证入站令牌，本机可访问该端口的进程共享同一个身份、任务配额和权限。跨机器访问须由受信任的网关完成认证和授权，限制转发路径，不能直接公开端口。
+
+默认只开放查询和时间线。可用 `WATER_PERMISSIONS` 显式指定权限，详情见[调用方配置](doc/external/clients.md)。旧的多客户端配置不再生效，迁移时按信任边界分开部署，避免合并权限。
 
 ```powershell
 # 服务端
 go run ./cmd/waterd
-# 另开终端，注入同一 WATER_TOKEN
+# 另开本机终端
 Invoke-WebRequest http://127.0.0.1:8096/readyz
-Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -Headers @{Authorization="Bearer $env:WATER_TOKEN"} -ContentType application/json -InFile testdata/lifecycle/request.json
+Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -ContentType application/json -InFile testdata/lifecycle/request.json
 ```
 
 就绪检查按启用的功能验证目录可读性，详见[探针范围](doc/external/README.md#readiness)。
@@ -108,12 +110,12 @@ Invoke-RestMethod http://127.0.0.1:8096/v1/timeline -Method Post -Headers @{Auth
 
 构建机应能只读访问 Yi 和公共 MCP SDK。打包脚本先按目标架构解析依赖，每次最长 90 秒，超时重试一次。遇到 `release_private_module_access_failed` 检查私有模块是否已挂载、受信代理是否提供锁定版本，以及读取授权，遇到 `release_dependency_timeout` 检查网络，其他解析失败检查模块和校验和。依赖就绪后离线构建。
 
-时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。单令牌对应一个受信任调用范围。多调用方使用 WATER_CLIENTS 替代 WATER_TOKEN 和 WATER_SCOPE，见[独立授权与客户端生成](doc/external/clients.md)。启动后通过 /docs 浏览接口，通过 /openapi.json 下载契约。
+时间线接口接收最多 1 MiB JSON，按 [样例](testdata/lifecycle/request.json) 提交观测、身份值和截止时间。新库可直接用内联 definition（最多 16 KiB YAML）试算，得到 10:00 至 10:30 UTC 的一轮轨迹。已有发布记录时可将 definition 替换为 publication（指定范围内的发布 UUID，含历史版本）。两者二选一。事件由调用方提供，服务不持久化请求，不接受 SQL，也不核实来源真实性。零时间表示缺少边界。每个实例固定一个发布范围。启动后通过 /docs 浏览接口，通过 /openapi.json 下载契约。
 
 ### 按可知时间回看属性与关系
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8096/v1/queries -Method Post -Headers @{Authorization="Bearer $env:WATER_TOKEN"} -ContentType application/json -InFile testdata/lifecycle/facts-request.json
+Invoke-RestMethod http://127.0.0.1:8096/v1/queries -Method Post -ContentType application/json -InFile testdata/lifecycle/facts-request.json
 ```
 
 [示例请求](testdata/lifecycle/facts-request.json) 使用 `mode=observations`。按命名空间、类型和有序键定位 subject。每条记录用 name 指明特征或关系，用 value 表达属性，或用 target 表达有向关系。撤回时两者都省略。evidence_ref 是调用方提供的引用，服务不访问该地址。
@@ -320,3 +322,7 @@ WATER_LINT_JOBS=2 WATER_TEST_PACKAGES=2 WATER_TEST_PARALLEL=2 sh scripts/quality
 ```
 
 本地报告写入 reports/go/，真实推送按提交 SHA 分目录保存。文件名含 UTC 时间、套件及随机后缀。终端输出包耗时与最慢 20 个通过的用例或子用例，父子耗时有重叠，不可直接相加。失败时输出原始报告并原样返回测试退出码。报告仅供本地排查，不进入 Git。
+
+## 项目启动配置
+
+waterd 启动时读取 [cmd/waterd/application.yml](cmd/waterd/application.yml)。可用 WATER_CONFIG 指定站点 YAML 的绝对路径，同名 WATER_ 环境变量优先。单项目填写 scope，多项目改用 gateway_socket 和 infra_url，详见[入口配置及回退](doc/external/clients.md#多项目私有入口)。通过受保护的运行环境提供 WATER_DSN。

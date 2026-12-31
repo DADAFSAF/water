@@ -50,8 +50,10 @@ type runReply struct {
 
 func (s listingServer) exchange(t *testing.T, req *http.Request, want int) runReply {
 	t.Helper()
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Accept", "application/json")
+	// A legacy caller may still send a secret. Never echo it.
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		t.Fatal(err)

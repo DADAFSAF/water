@@ -3,15 +3,19 @@
 package integration
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/DADAFSAF/water/internal/catalog"
 	"github.com/DADAFSAF/water/internal/source/httpobs"
+	"github.com/DADAFSAF/water/internal/source/infra"
 	"github.com/DADAFSAF/water/internal/storage/postgres"
 	"github.com/DADAFSAF/water/internal/transport"
 	"github.com/DADAFSAF/water/internal/workflow"
@@ -27,7 +31,7 @@ func TestAnalysisProjectIsolation(t *testing.T) {
 			server := httptest.NewServer(projectAnalysis(project, value, &reads))
 			t.Cleanup(server.Close)
 			registrations = append(registrations, map[string]any{"scope": project, "service": "meter", "url": server.URL + "/read", "analysis": true, "contract": "v1"})
-			clients = append(clients, transport.Client{Token: project, Scope: project, Queries: true})
+			clients = append(clients, transport.Client{Name: project, Scope: project, Queries: true})
 		}
 		cfg, err := json.Marshal(registrations)
 		requireDirectorySQL(t, err)
@@ -57,6 +61,36 @@ func TestAnalysisProjectIsolation(t *testing.T) {
 		if reads.Load() != 3 {
 			t.Fatal(reads.Load())
 		}
+		d.ProjectLookup = func(context.Context, string) (infra.Registration, error) {
+			return infra.Registration{Exists: true, Classified: true}, nil
+		}
+		ceiling := transport.Client{Name: "default", Scope: "gateway", Queries: true}
+		gateway := d.Gateway(d.Routes(store, nil, []transport.Client{ceiling}, nil, nil, nil), ceiling)
+		payload, err := json.Marshal(body)
+		requireDirectorySQL(t, err)
+		var wg sync.WaitGroup
+		for _, tc := range []struct{ project, pub, want string }{{"store", a, "13"}, {"ads", b, "29"}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r := httptest.NewRequest("POST", path(tc.project, tc.pub), bytes.NewReader(payload))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("X-Water-Project", tc.project)
+				r.Header.Set("X-Water-Principal", "alice")
+				r.Header.Set("X-Water-Operations", "query")
+				w := httptest.NewRecorder()
+				gateway.ServeHTTP(w, r)
+				var result struct {
+					Project     string `json:"project_id"`
+					Publication string `json:"publication_id"`
+					Report      struct{ Steps []struct{ Value string } }
+				}
+				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Project != tc.project || result.Publication != tc.pub || len(result.Report.Steps) != 1 || result.Report.Steps[0].Value != tc.want {
+					t.Errorf("%s: %d %s", tc.project, w.Code, w.Body)
+				}
+			}()
+		}
+		wg.Wait()
 	})
 }
 

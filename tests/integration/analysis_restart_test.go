@@ -146,7 +146,7 @@ func (f analysisServiceFixture) beginRead(t *testing.T, s listingServer) <-chan 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.base+f.path, bytes.NewReader(body))
 	requireDirectorySQL(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	done := make(chan error, 1)
 	go func() {
 		resp, err := s.client.Do(req)

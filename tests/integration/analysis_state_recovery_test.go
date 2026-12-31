@@ -82,7 +82,7 @@ func checkStateCancellation(t *testing.T, s listingServer, path string, body map
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", s.base+path, bytes.NewReader(raw))
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	probe.block.Store(true)

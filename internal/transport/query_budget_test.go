@@ -53,10 +53,10 @@ func TestTimelineBudget(t *testing.T) {
 		} {
 			store := delayedDefinition{tc.delay, definition}
 			r := httptest.NewRequest("POST", "/v1/timeline", bytes.NewReader(body))
-			r.Header.Set("Authorization", "Bearer secret")
+
 			w := httptest.NewRecorder()
 			start := time.Now()
-			Handler(store, nil, "fixed", "secret").ServeHTTP(w, r)
+			Handler(store, nil, "fixed").ServeHTTP(w, r)
 			if time.Since(start) != tc.wait || w.Code != tc.code {
 				t.Fatalf("delay %v waited %v HTTP %d: %s", tc.delay, time.Since(start), w.Code, w.Body.String())
 			}

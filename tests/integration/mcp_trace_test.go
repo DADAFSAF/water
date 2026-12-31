@@ -192,7 +192,7 @@ func toolHistoryIssue(t *testing.T, s listingServer, path string) map[string]any
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.base+path, nil)
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	resp, err := s.client.Do(req)
 	requireDirectorySQL(t, err)
 	defer closeListingResponse(t, resp.Body)
@@ -215,7 +215,7 @@ func (a *gatewayAudit) switchMidRead(t *testing.T, s listingServer, root, draft,
 	requireDirectorySQL(t, err)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+root+"/elapsed", bytes.NewReader(data))
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Content-Type", "application/json")
 	done := make(chan error, 1)
 	var got map[string]any

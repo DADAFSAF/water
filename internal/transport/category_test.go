@@ -53,7 +53,7 @@ func TestCategoryEvidence(t *testing.T) {
 		}
 		slices.Reverse(q.Facts)
 	}
-	runEvolution(t, string(raw), strings.Repeat("x", 32), 400)
+	runEvolution(t, string(raw), "task", 400)
 }
 
 func TestCategoryTransfers(t *testing.T) {
@@ -63,14 +63,14 @@ func TestCategoryTransfers(t *testing.T) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		t.Fatal(err)
 	}
-	token := strings.Repeat("x", 32)
+	clientName := "task"
 	send := func(status int) string {
 		t.Helper()
 		b, err := json.Marshal(in)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return runEvolution(t, string(b), token, status)
+		return runEvolution(t, string(b), clientName, status)
 	}
 	if in.Cutoff == nil {
 		t.Fatal("missing cutoff")

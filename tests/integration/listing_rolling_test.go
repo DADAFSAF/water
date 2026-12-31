@@ -3,7 +3,6 @@
 package integration
 
 import (
-	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -33,24 +32,21 @@ func withRollingClients(t *testing.T, run func(*testing.T, [2]*rollingClient)) {
 	withCatalog(t, func(t *testing.T, pool *sql.DB, store postgres.Store) {
 		withListingSource(t, store, func(f listingSource, t *testing.T, store postgres.Store) {
 			binary := f.buildWaterd(t, store)
-			binary.secondToken = rand.Text() + rand.Text()
+
 			publication := publishListing(t, store, "listing", "", 1)
-			binary.withServer(t, publication, func(reader listingServer) {
-				peer := reader
-				peer.token = binary.secondToken
-				inline, err := os.ReadFile("../../testdata/lifecycle/evolution.json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				before := taskTableCounts(t, pool)
-				run(t, [2]*rollingClient{
-					{server: reader, body: listingBody(t, publication, 45), final: "listed", steps: [2]string{"unlist", "relist"}},
-					{server: peer, body: inline, final: "A", steps: [2]string{"enter", "return"}},
-				})
-				if taskTableCounts(t, pool) != before {
-					t.Fatal("rolling submissions changed catalog row counts")
-				}
+			reader, peer := f.quotaServers(t, store, publication, binary.algorithm)
+			inline, err := os.ReadFile("../../testdata/lifecycle/evolution.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := taskTableCounts(t, pool)
+			run(t, [2]*rollingClient{
+				{server: reader, body: listingBody(t, publication, 45), final: "listed", steps: [2]string{"unlist", "relist"}},
+				{server: peer, body: inline, final: "A", steps: [2]string{"enter", "return"}},
 			})
+			if taskTableCounts(t, pool) != before {
+				t.Fatal("rolling submissions changed catalog row counts")
+			}
 		})
 	})
 }

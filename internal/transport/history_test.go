@@ -14,8 +14,8 @@ func TestHistoryGrant(t *testing.T) {
 	t.Parallel()
 	const pub = "b32c2e9d-aed0-4cb3-aef5-c67e86d3e824"
 	const body = `{"publication":"` + pub + `","source":"changes"}`
-	token := strings.Repeat("x", 32)
-	client := Client{Name: "reader", Token: token, Scope: "demo", Evolution: true}
+
+	client := Client{Name: "reader", Scope: "demo", Evolution: true}
 	grant := task.History{Client: "reader", Scope: "demo", Publication: pub, Dataset: "changes"}
 	for _, tc := range []struct {
 		name, request, client, scope string
@@ -34,7 +34,7 @@ func TestHistoryGrant(t *testing.T) {
 			c.Name, c.Scope = tc.client, tc.scope
 			h := TaskRoutesWithHistory(missing{t}, nil, []Client{c}, yi.ApplyContext, &grant)
 			req := httptest.NewRequest("POST", "/v1/tasks/evolution", strings.NewReader(tc.request))
-			req.Header.Set("Authorization", "Bearer "+token)
+
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			if w.Code != tc.status {

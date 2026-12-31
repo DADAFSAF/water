@@ -150,7 +150,6 @@ try {
     $listener.Start()
     try { $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
     $url = "http://127.0.0.1:$port"
-    $token = [guid]::NewGuid().ToString('N')
     $start = [Diagnostics.ProcessStartInfo]::new($binary)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -159,9 +158,8 @@ try {
     }
     $start.Environment['WATER_DSN'] = 'postgres://127.0.0.1:1/unused?sslmode=disable'
     $start.Environment['WATER_LISTEN'] = "127.0.0.1:$port"
-    $start.Environment['WATER_CLIENTS'] = ConvertTo-Json -InputObject @(
-        @{name='measure';scope='fixed';token=$token;evolution=$true}
-    ) -Compress
+    $start.Environment['WATER_SCOPE']='fixed'
+    $start.Environment['WATER_PERMISSIONS']='{"evolution":true}'
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.UseProxy = $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
@@ -173,7 +171,6 @@ try {
         try { $null = $client.GetStringAsync("$url/openapi.json").GetAwaiter().GetResult(); break }
         catch { if ($clock.Elapsed.TotalSeconds -gt 10) { throw }; Start-Sleep -Milliseconds 100 }
     }
-    $client.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$token)
     Write-MemorySample 'startup'
     if ($Rolling) {
         Test-RollingExpiry

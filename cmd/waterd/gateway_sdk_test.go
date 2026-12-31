@@ -17,7 +17,7 @@ import (
 
 func TestGatewayStartup(t *testing.T) {
 	const tool = `[{"scope":"P","source_project":"producer","service":"audit","tool":"events","contract":"v1","input_schema":{"type":"object"},"output_schema":{"type":"object"}}]`
-	for _, key := range []string{"WATER_CLIENTS", "WATER_HTTP_SOURCES", "WATER_ES_SOURCES", "WATER_MCP_SELF_CODES"} {
+	for _, key := range []string{"WATER_PERMISSIONS", "WATER_HTTP_SOURCES", "WATER_ES_SOURCES", "WATER_MCP_SELF_CODES"} {
 		t.Setenv(key, "")
 	}
 	var calls atomic.Int32
@@ -42,7 +42,7 @@ func TestGatewayStartup(t *testing.T) {
 		t.Setenv("WATER_MCP_GATEWAY", tc.origin)
 		t.Setenv("WATER_INFRA_URL", tc.infra)
 		t.Setenv("WATER_MCP_READ_TOKEN", tc.token)
-		_, d, err := configureClients("P", strings.Repeat("x", 32))
+		_, d, err := testSettings(t).configureClients("P")
 		if (err == nil) != tc.valid || d.ObservationSources.HasTools() != (tc.valid && tc.config != "") || calls.Load() != 0 {
 			t.Fatal(tc.name, err, calls.Load())
 		}
@@ -57,7 +57,7 @@ func TestGatewaySelfAliasAtRegistration(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	for _, key := range []string{"WATER_CLIENTS", "WATER_HTTP_SOURCES", "WATER_ES_SOURCES", "WATER_MCP_READ_TOKEN"} {
+	for _, key := range []string{"WATER_PERMISSIONS", "WATER_HTTP_SOURCES", "WATER_ES_SOURCES", "WATER_MCP_READ_TOKEN"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("WATER_INFRA_URL", srv.URL)
@@ -65,7 +65,7 @@ func TestGatewaySelfAliasAtRegistration(t *testing.T) {
 	t.Setenv("WATER_MCP_SOURCES", "["+tool+","+strings.Replace(tool, "audit", "water-alias", 1)+"]")
 	for _, self := range []string{"alias, WATER-ALIAS ", "alias,water-alias-2", "water-alias"} {
 		t.Setenv("WATER_MCP_SELF_CODES", self)
-		_, d, err := configureClients("P", strings.Repeat("x", 32))
+		_, d, err := testSettings(t).configureClients("P")
 		if self == "alias,water-alias-2" {
 			if err != nil || !d.ObservationSources.HasTools() {
 				t.Fatal("unrelated code blocked registration", err)

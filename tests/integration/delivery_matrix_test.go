@@ -80,7 +80,7 @@ func deliveryVerifier(t *testing.T, base, root string) func(*testing.T, bool) {
 	if len(plan.Cases) != 2 {
 		t.Fatal("expected known and conflicting delivery fixtures")
 	}
-	verifier, err := acceptance.NewElapsedVerifier(base, "P", strings.TrimPrefix(root, "/v1/projects/P/publications/"), adapterToken)
+	verifier, err := acceptance.NewElapsedVerifier(base, "P", strings.TrimPrefix(root, "/v1/projects/P/publications/"))
 	requireDirectorySQL(t, err)
 	return func(t *testing.T, conflict bool) {
 		t.Helper()
@@ -131,7 +131,7 @@ func deliveryRoutes(t *testing.T, db *sql.DB, store postgres.Store, origin strin
 	requireDirectorySQL(t, err)
 	pub, err := store.Switch(t.Context(), catalog.Change{Definition: id, Scope: "P", Actor: "tester", RequestID: "delivery-v1", Revision: 1})
 	requireDirectorySQL(t, err)
-	client := transport.Client{Name: "reader", Scope: "P", Token: adapterToken, Queries: true}
+	client := transport.Client{Name: adapterToken, Scope: "P", Queries: true}
 	return datasetHTTP{d.Routes(store, nil, []transport.Client{client}, nil, nil, nil)}, "/v1/projects/P/publications/" + pub
 }
 

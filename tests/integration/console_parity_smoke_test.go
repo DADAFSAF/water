@@ -119,8 +119,6 @@ func (f listingSource) verifyConsoleParity(t *testing.T, store postgres.Store) {
 	binary.infraURL = upstream.URL
 	binary.httpSources = paritySources(t, upstream.URL)
 	binary.workDir = t.TempDir()
-	binary.directoryToken = rand.Text() + rand.Text()
-	binary.queryToken = rand.Text() + rand.Text()
 	binary.mapping += "coverage_relation: track_coverage\n"
 	binary.analytics = fmt.Sprintf(`[{"scope":"demo","source_ref":"pg","resource_ref":"fixture","version":"v1","schema":%q,"relation":"counts","assignment_relation":"assignments","details":true,"progress_relation":"slice_progress"}]`, f.schema)
 	cli := buildConsoleCLI(t)
@@ -132,9 +130,9 @@ func (f listingSource) verifyConsoleParity(t *testing.T, store postgres.Store) {
 		cmd := exec.CommandContext(t.Context(), "node", script)
 		cmd.Dir = os.Getenv("WATER_SMOKE_CONSOLE_ROOT")
 		cmd.Env = append(consoleTestEnv(os.Environ()), gatewayTLSFiles(t)...)
-		cmd.Env = append(cmd.Env, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo", "WATER_LOCAL_TOKEN="+s.token,
-			"WATER_LOCAL_EVOLUTION_TOKEN="+s.token, "WATER_LOCAL_DIRECTORY_TOKEN="+binary.directoryToken,
-			"WATER_SMOKE_QUERY_TOKEN="+binary.queryToken, "WATER_SMOKE_CLI="+cli, "WATER_SMOKE_PUBLICATION="+pub, "WATER_SMOKE_DEFINITION="+def, "WATER_SMOKE_STATS_PUBLICATION="+statsPub, "WATER_SMOKE_PERIOD_PUBLICATION="+analysisPub)
+		cmd.Env = append(cmd.Env, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo",
+			"WATER_LOCAL_DIRECTORY=1",
+			"WATER_SMOKE_CLI="+cli, "WATER_SMOKE_PUBLICATION="+pub, "WATER_SMOKE_DEFINITION="+def, "WATER_SMOKE_STATS_PUBLICATION="+statsPub, "WATER_SMOKE_PERIOD_PUBLICATION="+analysisPub)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("Console parity: %v: %s", err, out)
 		}

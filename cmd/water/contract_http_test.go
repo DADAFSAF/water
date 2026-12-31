@@ -78,11 +78,7 @@ func checkCommandHTTP(t *testing.T, line, method, path string) {
 		result = `{"run_id":"job","state":"cancelled"}`
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth := "Bearer fixture"
-		if line == "contract" {
-			auth = ""
-		}
-		if r.Method != method || r.URL.RequestURI() != path || r.Header.Get("Authorization") != auth || r.Header.Get("Accept") != "application/json" {
+		if r.Method != method || r.URL.RequestURI() != path || r.Header.Get("Authorization") != "" || r.Header.Get("Accept") != "application/json" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
 		}
 		body, err := io.ReadAll(r.Body)
@@ -102,7 +98,7 @@ func checkCommandHTTP(t *testing.T, line, method, path string) {
 	}))
 	defer srv.Close()
 	var out bytes.Buffer
-	err := execute(strings.Fields(line), srv.URL, "fixture", strings.NewReader(input), &out, io.Discard)
+	err := execute(strings.Fields(line), srv.URL, strings.NewReader(input), &out, io.Discard)
 	if err != nil || out.String() != result {
 		t.Fatalf("result=%q err=%v", out.String(), err)
 	}

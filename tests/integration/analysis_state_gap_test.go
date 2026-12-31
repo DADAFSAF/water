@@ -32,7 +32,7 @@ func TestPublishedStateEvidenceGap(t *testing.T) {
 		spec.Steps[3].Optional = []string{"status"}
 		spec.Steps = append([]workflow.Step{{ID: "status", Op: "state", Property: "status", Kind: "text", Type: "label", Authority: "second"}}, spec.Steps...)
 		pub := publishFlow(t, store, &spec)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/analysis/population"
 		body := map[string]any{"object_id": "G", "start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20}
 		for _, scenario := range []string{"empty", "primary_missing", "secondary_missing", "timeout", "partial", "foreign", "empty"} {

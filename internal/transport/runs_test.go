@@ -15,9 +15,9 @@ import (
 func TestRunOwnership(t *testing.T) {
 	t.Parallel()
 	clients := []Client{
-		{Name: "owner", Scope: "demo", Evolution: true, Token: strings.Repeat("a", 32)},
-		{Name: "other", Scope: "demo", Evolution: true, Token: strings.Repeat("b", 32)},
-		{Name: "read", Scope: "demo", Queries: true, Token: strings.Repeat("c", 32)},
+		{Name: "owner", Scope: "demo", Evolution: true},
+		{Name: "other", Scope: "demo", Evolution: true},
+		{Name: "read", Scope: "demo", Queries: true},
 	}
 	runs, err := task.NewRunner(task.Limits{Workers: 1, Entries: 1, PayloadBytes: 1 << 16, Retention: time.Minute}, RunAccess(nil, clients, nil), yi.ApplyContext)
 	if err != nil {
@@ -32,7 +32,7 @@ func TestRunOwnership(t *testing.T) {
 	submit := func(key string, status int) string {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/v1/tasks/evolution", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+clients[0].Token)
+		req = WithClient(req, clients[0].Name)
 		req.Header.Set("Prefer", "respond-async")
 		if key != "" {
 			req.Header.Set("Idempotency-Key", key)
@@ -51,12 +51,12 @@ func TestRunOwnership(t *testing.T) {
 		t.Fatal("missing or unstable receipt")
 	}
 	for _, tc := range []struct {
-		token  string
-		status int
-	}{{"invalid", 401}, {clients[2].Token, 403}, {clients[1].Token, 404}, {clients[0].Token, 200}} {
+		clientName string
+		status     int
+	}{{"invalid", 403}, {clients[2].Name, 403}, {clients[1].Name, 404}, {clients[0].Name, 200}} {
 		for method, url := range map[string]string{"GET": path, "POST": path + "/cancel"} {
 			req := httptest.NewRequest(method, url, nil)
-			req.Header.Set("Authorization", "Bearer "+tc.token)
+			req = WithClient(req, tc.clientName)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
@@ -92,7 +92,7 @@ func TestAsyncHeaders(t *testing.T) {
 }
 
 func TestEvolutionInvalidEvidenceDoesNotReserveKey(t *testing.T) {
-	clients := []Client{{Name: "owner", Scope: "demo", Token: strings.Repeat("x", 32), Evolution: true}}
+	clients := []Client{{Name: "owner", Scope: "demo", Evolution: true}}
 	runs, err := task.NewRunner(task.Limits{Workers: 1, Entries: 1, PayloadBytes: 1 << 16, Retention: time.Minute}, RunAccess(nil, clients, nil), yi.ApplyContext)
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestEvolutionInvalidEvidenceDoesNotReserveKey(t *testing.T) {
 	}
 	send := func(body string, async bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/v1/tasks/evolution", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+clients[0].Token)
+		req = WithClient(req, clients[0].Name)
 		if async {
 			req.Header.Set("Prefer", "respond-async")
 			req.Header.Set("Idempotency-Key", "corrected")

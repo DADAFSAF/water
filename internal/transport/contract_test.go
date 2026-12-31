@@ -75,7 +75,7 @@ func TestPublishedContractRoutes(t *testing.T) {
 						t.Fatalf("missing request ID declaration for %s", status)
 					}
 				}
-				code := http.StatusUnauthorized
+				code := http.StatusForbidden
 				if path == "/openapi.json" || path == "/readyz" {
 					code = http.StatusOK
 				}
@@ -95,8 +95,8 @@ func TestPublishedContractRoutes(t *testing.T) {
 }
 
 func TestProjectErrorContract(t *testing.T) {
-	token := strings.Repeat("x", 32)
-	router := contractRouter([]Client{{Name: "check", Token: token, Scope: "P", Directory: true, Queries: true}})
+
+	router := contractRouter([]Client{{Name: "check", Scope: "P", Directory: true, Queries: true}})
 	paths := contractPaths(t)
 	for _, tc := range []struct {
 		pattern, path string
@@ -108,7 +108,7 @@ func TestProjectErrorContract(t *testing.T) {
 		response := paths[tc.pattern]["get"].Responses[strconv.Itoa(tc.status)]
 		for _, media := range []string{"application/json", "text/plain"} {
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-			req.Header.Set("Authorization", "Bearer "+token)
+
 			req.Header.Set("Accept", media)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)

@@ -53,7 +53,7 @@ func TestPriceAxisBoundary(t *testing.T) {
         "values":["SKU-17"],"initial_state":"10000","as_of_us":40,"window_start_us":0,"window_end_us":40,
         "changes":[{"id":"sale","revision":1,"occurred_at_us":10,"available_at_us":11,"from":"10000","to":"8000"},
                    {"id":"adjust","revision":1,"occurred_at_us":20,"available_at_us":21,"from":"8000","to":"7999"}]}`
-	out := runEvolution(t, body, strings.Repeat("x", 32), 422)
+	out := runEvolution(t, body, "task", 422)
 	var problem task.Problem
 	if json.Unmarshal([]byte(out), &problem) != nil || problem.Code != "invalid_input" ||
 		!slices.Equal(problem.IDs, []string{"adjust"}) || strings.Contains(out, "applied") {

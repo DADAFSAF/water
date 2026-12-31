@@ -49,7 +49,7 @@ func TestDiagnoseObservation(t *testing.T) {
 			}))
 			defer srv.Close()
 			var out, diag strings.Builder
-			err := execute([]string{"diagnose", "P", "V", "events"}, srv.URL, "testtoken", strings.NewReader(`{"object_id":"private","start_us":0,"end_us":2,"as_of_us":3}`), &out, &diag)
+			err := execute([]string{"diagnose", "P", "V", "events"}, srv.URL, strings.NewReader(`{"object_id":"private","start_us":0,"end_us":2,"as_of_us":3}`), &out, &diag)
 			if (err == nil) != (tc.mode == "ok") || calls != tc.calls || strings.Contains(out.String()+diag.String(), "private") || strings.Count(diag.String(), "request_id=probe") != tc.calls {
 				t.Fatal(err, out.String(), diag.String(), calls)
 			}

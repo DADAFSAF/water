@@ -50,7 +50,7 @@ func TestTimelineDiagnostics(t *testing.T) {
 		{"timeline_revision_conflict", "events[0] 与 events[2]", func(q, a, b map[string]any) { b["id"] = a["id"]; q["events"] = []any{a, a, b} }},
 		{"timeline_sequence_ambiguous", "events[0] 与 events[1]", func(q, a, b map[string]any) { b["occurred_at"] = a["occurred_at"] }},
 	}
-	h := Handler(missing{t}, nil, "fixed", "secret")
+	h := Handler(missing{t}, nil, "fixed")
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
 			var q map[string]any
@@ -66,15 +66,15 @@ func TestTimelineDiagnostics(t *testing.T) {
 
 func TestTimelineResolutionDiagnostics(t *testing.T) {
 	const pub = "00000000-0000-0000-0000-000000000001"
-	h := Handler(missing{t}, nil, "fixed", "secret")
+	h := Handler(missing{t}, nil, "fixed")
 	verifyTimelineFailure(t, h, map[string]any{}, 400, "timeline_definition_selection_invalid", "definition")
 	verifyTimelineFailure(t, h, map[string]any{"unknown": 1}, 400, "timeline_request_invalid", "JSON")
 	verifyTimelineFailure(t, h, map[string]any{"definition": strings.Repeat("x", 16385)}, 400, "timeline_definition_too_large", "16 KiB")
 	verifyTimelineFailure(t, h, map[string]any{"publication": "bad"}, 400, "timeline_publication_invalid", "UUID")
 	q := map[string]any{"publication": pub}
 	verifyTimelineFailure(t, h, q, 404, "timeline_publication_not_found", "范围")
-	verifyTimelineFailure(t, Handler(failedTimelineStore{context.DeadlineExceeded}, nil, "fixed", "secret"), q, 504, "timeline_definition_timeout", "超时")
-	verifyTimelineFailure(t, Handler(failedTimelineStore{errors.New("private-db")}, nil, "fixed", "secret"), q, 503, "timeline_definition_unavailable", "存储")
+	verifyTimelineFailure(t, Handler(failedTimelineStore{context.DeadlineExceeded}, nil, "fixed"), q, 504, "timeline_definition_timeout", "超时")
+	verifyTimelineFailure(t, Handler(failedTimelineStore{errors.New("private-db")}, nil, "fixed"), q, 503, "timeline_definition_unavailable", "存储")
 	verifyTimelineFailure(t, h, map[string]any{"definition": "namespace: demo\nsubject: item\nidentity: [id]\naxis: p\nstart: A\ntarget: B", "as_of_us": nil}, 400, "timeline_cutoff_invalid", "as_of_us")
 }
 
@@ -86,7 +86,7 @@ func verifyTimelineFailure(t *testing.T, h http.Handler, input any, status int, 
 	}
 	for _, media := range []string{"application/json", "text/plain"} {
 		r := httptest.NewRequest("POST", "/v1/timeline", bytes.NewReader(body))
-		r.Header.Set("Authorization", "Bearer secret")
+
 		r.Header.Set("Accept", media)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -128,5 +128,5 @@ func TestTimelineRejectNullSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	q["events"].([]any)[0].(map[string]any)["sequence"] = nil
-	verifyTimelineFailure(t, Handler(missing{t}, nil, "fixed", "secret"), q, 400, "timeline_request_invalid", "JSON")
+	verifyTimelineFailure(t, Handler(missing{t}, nil, "fixed"), q, 400, "timeline_request_invalid", "JSON")
 }

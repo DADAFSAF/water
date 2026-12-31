@@ -41,13 +41,7 @@ export async function mountConsole(vite, env) {
   };
   const origin = "https://127.0.0.1:" + server.address().port;
   try {
-    gateway = waterGateway(origin, Number(env.WATER_LOCAL_PORT), new Map([
-      [session.project, {
-        query: env.WATER_SMOKE_QUERY_TOKEN,
-        directory: env.WATER_LOCAL_DIRECTORY_TOKEN,
-        evolution: env.WATER_LOCAL_EVOLUTION_TOKEN,
-      }],
-    ]));
+    gateway = waterGateway(origin, {port:Number(env.WATER_LOCAL_PORT),project:session.project});
     const denied = await fetch(origin + "/water/v1/runs/unknown");
     assert.equal(denied.status, 401);
     await denied.text();

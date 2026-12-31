@@ -35,7 +35,7 @@ func TestCapabilityRequestScopeAndRecovery(t *testing.T) {
 	run := func(ctx context.Context, key, path, body string, status int) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(ctx, "POST", path, strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+strings.Repeat(key, 32))
+		r = WithClient(r, map[string]string{"a": "both", "b": "reader", "c": "editor", "d": "other"}[key])
 		r.Header.Set("Accept", "application/json")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

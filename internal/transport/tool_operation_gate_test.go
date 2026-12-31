@@ -92,7 +92,7 @@ func TestToolOperationConcurrentCancellation(t *testing.T) {
 		read := func(ctx context.Context) *httptest.ResponseRecorder {
 			const body = `{"object_id":"a","start_us":0,"end_us":10,"at_us":3,"as_of_us":12}`
 			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/projects/P/publications/"+declarationID+"/analysis/events", strings.NewReader(body))
-			r.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+			r = WithClient(r, "both")
 			r.Header.Set("Accept", "application/json")
 			out := httptest.NewRecorder()
 			router.ServeHTTP(out, r)
@@ -118,7 +118,7 @@ func checkToolOperations(t *testing.T, router http.Handler, h catalog.HTTPBindin
 	const pub = "publications/" + declarationID + "/"
 	call := func(path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/"+path, strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+		r = WithClient(r, "both")
 		r.Header.Set("Accept", "application/json")
 		out := httptest.NewRecorder()
 		router.ServeHTTP(out, r)

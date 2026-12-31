@@ -69,7 +69,7 @@ func (f listingSource) verifyTrackCoverage(t *testing.T, store postgres.Store) {
 	if _, err := f.owner.ExecContext(t.Context(), "CREATE VIEW alternate_log AS SELECT project,sku,id,rev,visible,happened AS event_time, prior,next_state FROM listing_log; GRANT SELECT ON alternate_log TO "+f.role); err != nil {
 		t.Fatal(err)
 	}
-	client := transport.Client{Name: "reader", Scope: "demo", Token: strings.Repeat("x", 32), Evolution: true}
+	client := transport.Client{Name: "reader", Scope: "demo", Evolution: true}
 	pub := publishListing(t, store, "listing", "", 1)
 	b := f.bindListing(t, store, client, pub, listingMapping+"coverage_relation: track_coverage\n")
 	alternate := strings.NewReplacer("relation: listing_log", "relation: alternate_log", "occurred_at_us: happened", "occurred_at_us: event_time", "version: v1", "version: v2").Replace(listingMapping)
@@ -101,7 +101,7 @@ func verifyDeviceTrack(t *testing.T, b listingBinding, cut int64, changes int, c
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodPost, "/v1/tasks/evolution", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+b.client.Token)
+
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	b.handler.ServeHTTP(w, r)
@@ -169,8 +169,8 @@ type listingSource struct {
 
 func (f listingSource) verifyEvolution(t *testing.T, store postgres.Store) {
 	t.Helper()
-	token := strings.Repeat("x", 32)
-	client := transport.Client{Name: "reader", Scope: "demo", Token: token, Evolution: true}
+
+	client := transport.Client{Name: "reader", Scope: "demo", Evolution: true}
 	first := publishListing(t, store, "listing", "", 1)
 	originalBinding := f.bindListing(t, store, client, first, listingMapping)
 	run := func(cut int64) task.Result { return originalBinding.run(t, cut) }
@@ -220,7 +220,7 @@ func (b listingBinding) response(t *testing.T, publication string, cut int64) *h
 	t.Helper()
 	body := listingBody(t, publication, cut)
 	r := httptest.NewRequest(http.MethodPost, "/v1/tasks/evolution", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+b.client.Token)
+
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	b.handler.ServeHTTP(w, r)

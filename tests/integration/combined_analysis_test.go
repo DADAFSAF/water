@@ -44,7 +44,7 @@ func TestCombinedAnalysis(t *testing.T) {
 		plan := workflow.Plan{Roles: []string{"finish"}, Default: "finish", Steps: []workflow.Step{{ID: "ready", Op: "coverage"}}}
 		pub := publishSourceCapabilities(t, store, catalog.HTTPBinding{Dataset: "population", Service: "meter", Path: "/read", Contract: "v1", Analysis: &plan})
 		token := strings.Repeat("a", 32)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: token, Scope: "P", Queries: true}}, nil, nil, nil)}
 		path := "/v1/projects/P/publications/" + pub + "/analysis/population"
 		body := map[string]any{"start_us": 0, "end_us": 10, "as_of_us": 3, "at_us": 2, "object_id": "R", "page_size": 2, "aggregate_dataset": "attempts", "evidence_dataset": "requests"}
 		h.call(t, token, "POST", path, body, 422)
@@ -170,7 +170,7 @@ func (p *analysisProbe) verify(t *testing.T, h datasetHTTP, token, path string, 
 		p.block.Store(true)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		req := httptest.NewRequestWithContext(ctx, "POST", path, bytes.NewReader(raw))
-		req.Header.Set("Authorization", "Bearer "+token)
+
 		req.Header.Set("Accept", "application/json")
 		writer := httptest.NewRecorder()
 		done := make(chan struct{})

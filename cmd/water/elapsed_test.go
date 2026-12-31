@@ -42,7 +42,7 @@ func TestCurrentElapsedUsesDefinition(t *testing.T) {
 	}))
 	defer srv.Close()
 	var out bytes.Buffer
-	err := execute(strings.Fields("query --mode current-elapsed P id"), srv.URL, "fixture", strings.NewReader(request), &out, io.Discard)
+	err := execute(strings.Fields("query --mode current-elapsed P id"), srv.URL, strings.NewReader(request), &out, io.Discard)
 	if err != nil || out.String() != body {
 		t.Fatal(err, out.String())
 	}

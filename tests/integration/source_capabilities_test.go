@@ -98,7 +98,7 @@ func searchFixtureRouter(t *testing.T, store postgres.Store, db *sql.DB, schema 
 	requireDirectorySQL(t, err)
 	token := strings.Repeat("a", 32)
 	d := transport.Directory{Store: store, Bindings: store, CountSources: count, SearchSources: es, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
-	return datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)}, token
+	return datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: token, Scope: "P", Queries: true}}, nil, nil, nil)}, token
 }
 
 func searchFixture(t *testing.T, origin, index, keyEnv string) *elasticsearch.Registry {
@@ -194,7 +194,7 @@ func attemptDataset() catalog.DatasetBinding {
 func assertAbsentRegistries(t *testing.T, store postgres.Store, token, base string, window map[string]any) {
 	t.Helper()
 	d := transport.Directory{Bindings: store}
-	clients := []transport.Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}
+	clients := []transport.Client{{Name: token, Scope: "P", Queries: true}}
 	h := datasetHTTP{d.Routes(store, nil, clients, nil, nil, nil)}
 	for path, body := range map[string]any{"/counts/requests": window, "/observations/attempts": attemptPageRequest()} {
 		got := h.call(t, token, "POST", base+path, body, 503)

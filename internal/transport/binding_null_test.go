@@ -35,15 +35,6 @@ func TestBindingNullBeforeLookup(t *testing.T) {
 	}
 }
 
-func TestClientRegistrationNull(t *testing.T) {
-	prefix := `[{"name":"demo","token":"` + strings.Repeat("a", 32) + `","scope":"P","queries":true,`
-	for _, tail := range []string{`"Scope":"Q"`, `"directory":null`} {
-		if _, err := Clients(prefix+tail+"}]", "", ""); err == nil {
-			t.Error("accepted ambiguous client")
-		}
-	}
-}
-
 func TestNullAnalysisOptions(t *testing.T) {
 	for _, option := range []string{"object_key", "aggregate_dataset", "evidence_dataset", "page_size", "require_complete", "time_role"} {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"`+option+`":null}`))

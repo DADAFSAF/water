@@ -25,19 +25,19 @@ func TestTimeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(missing{t}, func(context.Context) error { return sql.ErrConnDone }, "fixed", "secret")
+	h := Handler(missing{t}, func(context.Context) error { return sql.ErrConnDone }, "fixed")
 	for _, tc := range []struct {
-		body, token string
-		status      int
+		body   string
+		status int
 	}{
-		{string(data), "", 401}, {string(data), "secret", 200},
-		{string(data) + "{}", "secret", 400},
-		{`{"sql":"select 1"}`, "secret", 400},
-		{`{"publication":"invalid"}`, "secret", 400},
-		{`{"publication":"00000000-0000-0000-0000-000000000001"}`, "secret", 404},
+		{string(data), 200},
+		{string(data) + "{}", 400},
+		{`{"sql":"select 1"}`, 400},
+		{`{"publication":"invalid"}`, 400},
+		{`{"publication":"00000000-0000-0000-0000-000000000001"}`, 404},
 	} {
 		r := httptest.NewRequest("POST", "/v1/timeline", strings.NewReader(tc.body))
-		r.Header.Set("Authorization", "Bearer "+tc.token)
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != tc.status || (w.Code == 200 && !strings.Contains(w.Body.String(), `"End":"2026-01-01T10:30:00Z"`)) {
@@ -56,7 +56,7 @@ func TestTimelineIndependentCutoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(missing{t}, nil, "fixed", "secret")
+	h := Handler(missing{t}, nil, "fixed")
 	for _, tc := range []struct {
 		cut    string
 		status int
@@ -66,7 +66,7 @@ func TestTimelineIndependentCutoff(t *testing.T) {
 	} {
 		body := strings.Replace(string(data), "{", `{"as_of_us":`+tc.cut+",", 1)
 		req := httptest.NewRequest("POST", "/v1/timeline", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer secret")
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		if w.Code != tc.status || strings.Contains(w.Body.String(), `"End":"2026-01-01T10:30:00Z"`) != tc.end {

@@ -31,7 +31,7 @@ func (r *Runner) fits(client string) bool {
 			continue
 		}
 		total.add(e, r.limits.PayloadBytes)
-		if e.key.client == client {
+		if r.quotaKey(e) == client {
 			own.add(e, r.limits.PayloadBytes)
 		}
 	}
@@ -44,9 +44,16 @@ func (r *Runner) nextEligible() *entry {
 	slots := max(1, r.limits.Workers/max(1, r.limits.Clients))
 	for node := r.queue.Front(); node != nil; node = node.Next() {
 		e := node.Value.(*entry)
-		if r.working[e.key.client] < slots {
+		if r.working[r.quotaKey(e)] < slots {
 			return e
 		}
 	}
 	return nil
+}
+
+func (r *Runner) quotaKey(e *entry) string {
+	if r.limits.ByProject {
+		return e.key.scope
+	}
+	return e.key.client
 }

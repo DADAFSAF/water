@@ -36,17 +36,17 @@ func (s *observationDraftStore) ReadProjectDraft(_ context.Context, project, cod
 
 func previewRouter(d Directory) http.Handler {
 	clients := []Client{
-		{Name: "both", Scope: "P", Token: strings.Repeat("a", 32), Directory: true, Queries: true},
-		{Name: "reader", Scope: "P", Token: strings.Repeat("b", 32), Queries: true},
-		{Name: "editor", Scope: "P", Token: strings.Repeat("c", 32), Directory: true},
-		{Name: "other", Scope: "Q", Token: strings.Repeat("d", 32), Directory: true, Queries: true},
+		{Name: "both", Scope: "P", Directory: true, Queries: true},
+		{Name: "reader", Scope: "P", Queries: true},
+		{Name: "editor", Scope: "P", Directory: true},
+		{Name: "other", Scope: "Q", Directory: true, Queries: true},
 	}
 	return d.Routes(nil, nil, clients, nil, nil, nil)
 }
 
 func draftObservationRequest(ctx context.Context, h http.Handler, key, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/projects/P/definitions/sample/draft/observations/events", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+strings.Repeat(key, 32))
+	req = WithClient(req, map[string]string{"a": "both", "b": "reader", "c": "editor", "d": "other"}[key])
 	out := httptest.NewRecorder()
 	h.ServeHTTP(out, req)
 	return out
@@ -58,9 +58,6 @@ func TestDraftObservationGuards(t *testing.T) {
 	h := previewRouter(Directory{Bindings: store, ProjectExists: func(context.Context, string) (bool, error) { lookups.Add(1); return true, nil }})
 	for _, key := range []string{"b", "c", "d", "e"} {
 		want := 403
-		if key == "e" {
-			want = 401
-		}
 		if out := draftObservationRequest(t.Context(), h, key, previewBody); out.Code != want {
 			t.Fatal(key, out.Code, out.Body.String())
 		}

@@ -60,7 +60,7 @@ INSERT INTO stats_slice VALUES
 	requireDirectorySQL(t, err)
 	token := strings.Repeat("t", 32)
 	router := (transport.Directory{Store: store, Bindings: store, CountSources: sources}).Routes(store, nil,
-		[]transport.Client{{Name: "console", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)
+		[]transport.Client{{Name: token, Scope: "P", Queries: true}}, nil, nil, nil)
 	return datasetHTTP{router}, "/v1/projects/P/definitions/" + id + "/counts/", token
 }
 

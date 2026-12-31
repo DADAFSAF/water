@@ -24,9 +24,8 @@ function Read-EvolutionBytes([string]$Path,[int]$Limit) {
 }
 
 function Invoke-EvolutionRequest([byte[]]$Body) {
-    if (!$env:WATER_TOKEN) { throw 'Missing WATER_TOKEN' }
     $uri="http://127.0.0.1:$Port/v1/tasks/evolution"
-    $headers=@{Authorization="Bearer $env:WATER_TOKEN"}
+    $headers=@{}
     $reply=Invoke-WebRequest -Uri $uri -NoProxy -MaximumRedirection 0 -TimeoutSec 20 `
         -Method Post -ContentType 'application/json' -Headers $headers -Body $Body
     if ($reply.StatusCode -ne 200) { throw 'Evolution request failed' }

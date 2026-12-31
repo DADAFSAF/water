@@ -25,11 +25,11 @@ func listingFixture(t *testing.T, name string) []byte {
 func TestListingSnapshots(t *testing.T) {
 	t.Parallel()
 	raw := listingFixture(t, "snapshots")
-	token := strings.Repeat("x", 32)
+	clientName := "task"
 	r := httptest.NewRequest("POST", "/v1/timeline", bytes.NewReader(raw))
-	r.Header.Set("Authorization", "Bearer "+token)
+
 	w := httptest.NewRecorder()
-	Handler(missing{t}, nil, "fixed", token).ServeHTTP(w, r)
+	Handler(missing{t}, nil, "fixed").ServeHTTP(w, r)
 	var h timeline.History
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &h) != nil ||
 		!slices.Equal(h.IDs, []string{"check-0", "check-40"}) {
@@ -40,18 +40,18 @@ func TestListingSnapshots(t *testing.T) {
 			t.Fatalf("snapshot became an event: %+v", round)
 		}
 	}
-	runEvolution(t, string(raw), token, 400)
+	runEvolution(t, string(raw), clientName, 400)
 }
 
 func TestListingChanges(t *testing.T) {
 	t.Parallel()
 	raw := listingFixture(t, "changes")
-	token := strings.Repeat("x", 32)
+	clientName := "task"
 	var in evolutionRequest
 	if err := json.Unmarshal(raw, &in); err != nil {
 		t.Fatal(err)
 	}
-	latest := runEvolution(t, string(raw), token, 200)
+	latest := runEvolution(t, string(raw), clientName, 200)
 	var got task.Result
 	if json.Unmarshal([]byte(latest), &got) != nil || got.Axis != "listing" ||
 		got.Initial != "listed" || got.Final != "listed" || len(got.Applied) != 2 ||
@@ -65,7 +65,7 @@ func TestListingChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return runEvolution(t, string(body), token, status)
+		return runEvolution(t, string(body), clientName, status)
 	}
 	// The second transition occurred at 10:30 but only became visible at 10:45 UTC.
 	*in.Cutoff = 1767264299999999

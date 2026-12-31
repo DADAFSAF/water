@@ -22,7 +22,7 @@ func evolutionPost(t *testing.T, ctx context.Context, h http.Handler, key string
 		t.Fatal(err)
 	}
 	r := httptest.NewRequestWithContext(ctx, "POST", "/v1/tasks/evolution", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer secret")
+
 	if key != "" {
 		r.Header.Set("Prefer", "respond-async")
 		r.Header.Set("Idempotency-Key", key)
@@ -56,7 +56,7 @@ func TestSynchronousEngineSharesRequestBudget(t *testing.T) {
 				<-engineCtx.Done()
 				return task.Result{Final: "late"}, nil
 			}
-			clients := []Client{{Name: "owner", Token: "secret", Scope: "demo", Evolution: true}}
+			clients := []Client{{Name: "owner", Scope: "demo", Evolution: true}}
 			w := evolutionPost(t, ctx, TaskRoutes(missing{t}, nil, clients, engine), "")
 			if w.Code != 504 || calls != 1 || time.Since(start) != tc.limit || bytes.Contains(w.Body.Bytes(), []byte("late")) {
 				t.Fatalf("HTTP %d after %v, calls %d: %s", w.Code, time.Since(start), calls, w.Body.String())
@@ -67,7 +67,7 @@ func TestSynchronousEngineSharesRequestBudget(t *testing.T) {
 
 func TestAsyncAdmissionTimeoutDoesNotReserveKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clients := []Client{{Name: "owner", Token: "secret", Scope: "demo", Evolution: true}}
+		clients := []Client{{Name: "owner", Scope: "demo", Evolution: true}}
 		var checks, executions atomic.Int32
 		allow := func(ctx context.Context, _ task.Grant) error {
 			if checks.Add(1) == 1 {
@@ -101,7 +101,7 @@ func TestAsyncAdmissionTimeoutDoesNotReserveKey(t *testing.T) {
 
 func TestRunAccessTimeoutPreservesTask(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		clients := []Client{{Name: "owner", Token: "secret", Scope: "demo", Evolution: true}}
+		clients := []Client{{Name: "owner", Scope: "demo", Evolution: true}}
 		var slow atomic.Bool
 		var executions atomic.Int32
 		allow := func(ctx context.Context, _ task.Grant) error {
@@ -131,7 +131,7 @@ func TestRunAccessTimeoutPreservesTask(t *testing.T) {
 		check := func(method, url string, status int, state string) {
 			t.Helper()
 			req := httptest.NewRequest(method, url, nil)
-			req.Header.Set("Authorization", "Bearer secret")
+
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			if w.Code != status || !bytes.Contains(w.Body.Bytes(), []byte(state)) || executions.Load() != 1 {

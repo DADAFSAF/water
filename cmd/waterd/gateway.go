@@ -3,27 +3,27 @@ package main
 import (
 	"errors"
 	"net/url"
-	"os"
+
 	"strings"
 
 	"github.com/DADAFSAF/water/internal/transport"
 )
 
-func configureGateway(d *transport.Directory) error {
-	raw := os.Getenv("WATER_MCP_SOURCES")
+func (cfg applicationSettings) configureGateway(d *transport.Directory) error {
+	raw := cfg.MCPSources
 	if raw == "" {
 		return nil
 	}
-	base := os.Getenv("WATER_MCP_GATEWAY")
+	base := cfg.MCPGateway
 	u, err := url.Parse(base)
 	if err != nil || !gatewayOrigin(u) || strings.ContainsAny(base, "?#") || d.ProjectLookup == nil {
 		return errors.New("MCP sources require Infra and a trusted gateway origin")
 	}
-	token := os.Getenv("WATER_MCP_READ_TOKEN")
+	token := cfg.MCPReadToken
 	if strings.ContainsAny(token, " \r\n\t") {
 		return errors.New("invalid gateway read credential")
 	}
-	self := strings.Split(os.Getenv("WATER_MCP_SELF_CODES"), ",")
+	self := strings.Split(cfg.MCPSelfCodes, ",")
 	call := newGateway(strings.TrimSuffix(base, "/"), token, self)
 	sources, err := d.ObservationSources.WithTools(raw, call, self...)
 	if err != nil {

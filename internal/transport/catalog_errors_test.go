@@ -37,7 +37,7 @@ func TestPublicationFailureCodes(t *testing.T) {
 		d := Directory{Bindings: store, Store: store, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
 		r := httptest.NewRequest("POST", "/v1/projects/P/definitions/"+declarationID+"/publications", strings.NewReader(`{"revision":1,"request_id":"a"}`))
 		r.Header.Set("Accept", "application/json")
-		r.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+		r = WithClient(r, "both")
 		w := httptest.NewRecorder()
 		previewRouter(d).ServeHTTP(w, r)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) || strings.Contains(w.Body.String(), "private") {

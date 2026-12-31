@@ -31,7 +31,7 @@ func TestEndpointPublishedAttributes(t *testing.T) {
 		requireDirectorySQL(t, err)
 		d := transport.Directory{Store: s, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
 		token := strings.Repeat("t", 32)
-		h := datasetHTTP{d.Routes(s, nil, []transport.Client{{Name: "console", Scope: "P", Token: token, Directory: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(s, nil, []transport.Client{{Name: token, Scope: "P", Directory: true}}, nil, nil, nil)}
 		path := fmt.Sprintf("/v1/projects/P/modules/%d/endpoints", m)
 		create := func(pub string, attrs any, want int) string {
 			t.Helper()

@@ -11,7 +11,7 @@ const entry = resolve(process.argv[2], "scripts/water-gateway.ts");
 const { waterGateway } = await import(pathToFileURL(entry).href);
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { upstreams, token, key, id, body } = JSON.parse(Buffer.concat(chunks));
+const { upstreams, key, id, body } = JSON.parse(Buffer.concat(chunks));
 const session = { principal: "offline", project: "demo", operations: new Set(["evolution"]) };
 let route = 0;
 const front = createServer((req, res) => handlers[route](req, res, session));
@@ -20,7 +20,7 @@ await once(front, "listening");
 const host = "127.0.0.1:" + front.address().port;
 const origin = "https://" + host;
 const handlers = upstreams.map((base) =>
-  waterGateway(origin, Number(new URL(base).port), new Map([["demo", { evolution: token }]])),
+  waterGateway(origin, {port:Number(new URL(base).port),project:"demo"}),
 );
 
 async function call(path, status, payload, extra = {}) {

@@ -53,10 +53,10 @@ func TestCLIImportRecovery(t *testing.T) {
 		cli := buildConsoleCLI(t)
 		id, err := store.CreateModule(t.Context(), catalog.Module{ProjectID: "P", Name: "cli", Period: catalog.Period{From: time.Unix(0, 0)}})
 		requireDirectorySQL(t, err)
-		token := strings.Repeat("a", 32)
+
 		start := func() *httptest.Server {
 			d := transport.Directory{Store: store, ProjectExists: func(_ context.Context, p string) (bool, error) { return p == "P", nil }}
-			clients := []transport.Client{{Name: "writer", Scope: "P", Token: token, Directory: true}}
+			clients := []transport.Client{{Name: "writer", Scope: "P", Directory: true}}
 			server := httptest.NewServer(d.Routes(store, nil, clients, nil, nil, nil))
 			t.Cleanup(server.Close)
 			return server
@@ -64,7 +64,7 @@ func TestCLIImportRecovery(t *testing.T) {
 		server := start()
 		call := func(action, paths string) importResult {
 			cmd := exec.CommandContext(t.Context(), cli, "endpoints", action, "P", strconv.FormatInt(id, 10), "0")
-			cmd.Env = append(cmd.Environ(), "WATER_BASE_URL="+server.URL, "WATER_TOKEN="+token)
+			cmd.Env = append(cmd.Environ(), "WATER_BASE_URL="+server.URL)
 			cmd.Stdin = strings.NewReader("openapi: 3.1.0\npaths: " + paths)
 			var diag bytes.Buffer
 			cmd.Stderr = &diag

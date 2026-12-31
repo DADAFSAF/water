@@ -118,13 +118,13 @@ func TestForeignEndpointStopsBeforeSourceResolution(t *testing.T) {
 
 func checkDirectoryRejections(t *testing.T, path, prefix, suffix string) {
 	t.Helper()
-	token := strings.Repeat("t", 32)
+
 	directory := new(directoryProbe)
 	bindings := new(bindingProbe)
 	infra := 0
 	d := Directory{Store: directory, Bindings: bindings, CountSources: new(pg.CountRegistry),
 		ProjectExists: func(context.Context, string) (bool, error) { infra++; return true, nil }}
-	clients := []Client{{Name: "console", Scope: "A", Token: token, Queries: true, Directory: true}}
+	clients := []Client{{Name: "console", Scope: "A", Queries: true, Directory: true}}
 	handler := d.Routes(nil, nil, clients, nil, nil, nil)
 	for _, tc := range []struct {
 		filter         string
@@ -144,7 +144,7 @@ func checkDirectoryRejections(t *testing.T, path, prefix, suffix string) {
 	} {
 		directory.checks, infra, bindings.reads = 0, 0, 0
 		r := httptest.NewRequest("POST", "/v1/projects/A/"+path, strings.NewReader(prefix+tc.filter+suffix))
-		r.Header.Set("Authorization", "Bearer "+token)
+
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		if w.Code != tc.status || directory.checks != tc.checks || infra != 0 || bindings.reads != 0 {
@@ -182,8 +182,8 @@ func TestDirectoryInputBeforeProjectLookup(t *testing.T) {
 		lookups++
 		return false, nil
 	}}
-	token := strings.Repeat("t", 32)
-	h := d.Routes(nil, nil, []Client{{Name: "console", Scope: "A", Token: token, Directory: true, Queries: true}}, nil, nil, nil)
+
+	h := d.Routes(nil, nil, []Client{{Name: "console", Scope: "A", Directory: true, Queries: true}}, nil, nil, nil)
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/01", ""},
 		{"PATCH", "/+1", `{"name":"new"}`},
@@ -196,7 +196,7 @@ func TestDirectoryInputBeforeProjectLookup(t *testing.T) {
 	} {
 		lookups = 0
 		req := httptest.NewRequest(tc.method, root+tc.path, strings.NewReader(tc.body))
-		req.Header.Set("Authorization", "Bearer "+token)
+
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		if w.Code != 400 || lookups != 0 {

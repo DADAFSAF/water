@@ -77,10 +77,9 @@ func requestDefinitionRead(t *testing.T, d Directory, path, body string) (*httpt
 
 func requestProjectRead(t *testing.T, d Directory, path, body string) (*httptest.ResponseRecorder, time.Duration) {
 	t.Helper()
-	const token = "test-definition-read-token-000001"
-	h := d.Routes(nil, nil, []Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)
+	h := d.Routes(nil, nil, []Client{{Name: "reader", Scope: "P", Queries: true}}, nil, nil, nil)
 	r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/"+path, strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+token)
+
 	r.Header.Set("Accept", "application/json")
 	out := httptest.NewRecorder()
 	start := time.Now()

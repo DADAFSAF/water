@@ -25,16 +25,16 @@ func memberFixture(t *testing.T) memberRequest {
 	return q
 }
 
-func memberCall(t *testing.T, q memberRequest, token string, status int) memberResponse {
+func memberCall(t *testing.T, q memberRequest, clientName string, status int) memberResponse {
 	t.Helper()
 	data, err := json.Marshal(q)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("POST", "/v1/queries/member-sum", bytes.NewReader(data))
-	req.Header.Set("Authorization", "Bearer "+token)
+	req = WithClient(req, clientName)
 	w := httptest.NewRecorder()
-	Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}, {Token: "timeline", Timeline: true}}).ServeHTTP(w, req)
+	Routes(missing{t}, nil, []Client{{Name: "ok", Queries: true}, {Name: "timeline", Timeline: true}}).ServeHTTP(w, req)
 	if w.Code != status {
 		t.Fatalf("got %d: %s", w.Code, w.Body.String())
 	}
@@ -148,7 +148,7 @@ func TestMemberRevisions(t *testing.T) {
 func TestMemberBoundaries(t *testing.T) {
 	q := memberFixture(t)
 	memberCall(t, q, "timeline", 403)
-	memberCall(t, q, "bad", 401)
+	memberCall(t, q, "bad", 403)
 	q.Samples = append(q.Samples, q.Samples[0])
 	memberCall(t, q, "ok", 422)
 	q.Samples = q.Samples[:2]
@@ -174,7 +174,7 @@ func TestMemberRelationWireFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := Routes(missing{t}, nil, []Client{{Token: "ok", Queries: true}}).ServeHTTP
+	handler := Routes(missing{t}, nil, []Client{{Name: "ok", Queries: true}}).ServeHTTP
 	for _, tc := range []struct {
 		fields string
 		status int
@@ -193,7 +193,7 @@ func TestMemberRelationWireFields(t *testing.T) {
 			body = strings.Replace(body, `"group_id":"G","retracted":true`, `"retracted":true`, 1)
 		}
 		req := httptest.NewRequest("POST", "/v1/queries/member-sum", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer ok")
+
 		w := httptest.NewRecorder()
 		handler(w, req)
 		if w.Code != tc.status {

@@ -60,8 +60,8 @@ func checkGateway(t *testing.T, primary, peer listingServer, key, id string) {
 		t.Fatal("set WATER_SMOKE_CONSOLE_ROOT to the Console frontend directory")
 	}
 	input, err := json.Marshal(map[string]any{
-		"upstreams": []string{primary.base, peer.base}, "token": primary.token,
-		"key": key, "id": id, "body": json.RawMessage(listingBody(t, primary.publication, 45)),
+		"upstreams": []string{primary.base, peer.base},
+		"key":       key, "id": id, "body": json.RawMessage(listingBody(t, primary.publication, 45)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func consoleTestEnv(parent []string) []string {
 }
 
 func TestConsoleEnvironmentSmoke(t *testing.T) {
-	input := []string{"Path=tools", "water_BASE_URL=unused", "WATER_TOKEN=test",
+	input := []string{"Path=tools", "water_BASE_URL=unused", "WATER_SCOPE=test",
 		"PGPASSWORD=sample", "PgPassFile=unused", "NODE_EXTRA_CA_CERTS=unused",
 		"NODE_TLS_REJECT_UNAUTHORIZED=0", "TEMP=local"}
 	if !slices.Equal(consoleTestEnv(input), []string{"Path=tools", "TEMP=local"}) {

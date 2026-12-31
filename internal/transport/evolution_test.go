@@ -12,16 +12,12 @@ import (
 	"github.com/DADAFSAF/water/internal/task"
 )
 
-func runEvolution(t *testing.T, body, token string, status int) string {
+func runEvolution(t *testing.T, body, clientName string, status int) string {
 	t.Helper()
-	clients, err := Clients(`[{"name":"task","scope":"fixed","token":"`+strings.Repeat("x", 32)+`","evolution":true}]`, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	clients = append(clients, Client{Token: "old", Queries: true, Timeline: true})
+	clients := []Client{{Name: "task", Scope: "fixed", Evolution: true}, {Name: "old", Scope: "fixed", Queries: true, Timeline: true}}
 	h := TaskRoutes(missing{t}, nil, clients, yi.ApplyContext)
 	r := httptest.NewRequest("POST", "/v1/tasks/evolution", strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+token)
+	r = WithClient(r, clientName)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
@@ -37,21 +33,21 @@ func TestEvolutionReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	token := strings.Repeat("x", 32)
+	clientName := "task"
 	runEvolution(t, body, "old", 403)
-	runEvolution(t, strings.Replace(body, `"window_start_us": 0`, `"window_start_us": null`, 1), token, 422)
-	runEvolution(t, strings.Replace(body, `"initial_state": "A"`, `"initial_state": "unknown"`, 1), token, 422)
-	runEvolution(t, body, "", 401)
-	runEvolution(t, body+"{}", token, 400)
-	runEvolution(t, `{"publication":"00000000-0000-0000-0000-000000000001"}`, token, 404)
+	runEvolution(t, strings.Replace(body, `"window_start_us": 0`, `"window_start_us": null`, 1), clientName, 422)
+	runEvolution(t, strings.Replace(body, `"initial_state": "A"`, `"initial_state": "unknown"`, 1), clientName, 422)
+	runEvolution(t, body, "", 403)
+	runEvolution(t, body+"{}", clientName, 400)
+	runEvolution(t, `{"publication":"00000000-0000-0000-0000-000000000001"}`, clientName, 404)
 	old := strings.Replace(body, `"as_of_us": 40`, `"as_of_us": 39`, 1)
-	earlier := runEvolution(t, old, token, 200)
+	earlier := runEvolution(t, old, clientName, 200)
 	var result task.Result
 	if json.Unmarshal([]byte(earlier), &result) != nil || result.Final != "B" || len(result.Applied) != 1 ||
 		result.Applied[0].ID != "enter" || strings.Contains(earlier, "return") {
 		t.Fatal(earlier)
 	}
-	current := runEvolution(t, body, token, 200)
+	current := runEvolution(t, body, clientName, 200)
 	if json.Unmarshal([]byte(current), &result) != nil || result.Final != "A" || len(result.Applied) != 2 ||
 		result.Applied[0].ID != "enter" || result.Applied[1].ID != "return" {
 		t.Fatal(current)
@@ -68,7 +64,7 @@ func TestEvolutionReplay(t *testing.T) {
 	if !reflect.DeepEqual(result, expected) {
 		t.Fatalf("example mismatch: %v %s", err, current)
 	}
-	if runEvolution(t, old, token, 200) != earlier {
+	if runEvolution(t, old, clientName, 200) != earlier {
 		t.Fatal("cutoff replay changed")
 	}
 }
@@ -99,7 +95,7 @@ func TestEvolutionSelection(t *testing.T) {
 		{strings.Replace(a, `"occurred_at_us":0,`, "", 1), 422, `"missing_time_evidence"`},
 		{strings.Replace(a, `"from":"A"`, `"snapshot":true`, 1), 400, "invalid request"},
 	} {
-		out := runEvolution(t, prefix+tc.changes+"]}", strings.Repeat("x", 32), tc.status)
+		out := runEvolution(t, prefix+tc.changes+"]}", "task", tc.status)
 		if !strings.Contains(out, tc.want) || tc.status != 200 && strings.Contains(out, "applied") {
 			t.Fatalf("expected %s: %s", tc.want, out)
 		}
@@ -107,19 +103,19 @@ func TestEvolutionSelection(t *testing.T) {
 }
 
 func TestDeclaredIntermediateStates(t *testing.T) {
-	token := strings.Repeat("x", 32)
+	clientName := "task"
 	raw, err := os.ReadFile("../../testdata/lifecycle/evolution.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := strings.Replace(string(raw), `"from":"B","to":"A"`, `"from":"C","to":"B"`, 1)
 	body = strings.Replace(body, `"from":"A","to":"B"`, `"from":"A","to":"C"`, 1)
-	runEvolution(t, body, token, 422)
+	runEvolution(t, body, clientName, 422)
 	body = strings.Replace(body, "target: B", `target: B\nstates: [A, C, B]`, 1)
 	var got task.Result
-	if err = json.Unmarshal([]byte(runEvolution(t, body, token, 200)), &got); err != nil || got.Final != "B" || len(got.Applied) != 2 || got.IntervalStates == nil || got.IntervalStates.Start != "A" || got.IntervalStates.Target != "B" {
+	if err = json.Unmarshal([]byte(runEvolution(t, body, clientName, 200)), &got); err != nil || got.Final != "B" || len(got.Applied) != 2 || got.IntervalStates == nil || got.IntervalStates.Start != "A" || got.IntervalStates.Target != "B" {
 		t.Fatal(err, got)
 	}
 	noAxis := strings.Replace(body, `\naxis: phase\nstart: A\ntarget: B\nstates: [A, C, B]`, "", 1)
-	runEvolution(t, noAxis, token, 422)
+	runEvolution(t, noAxis, clientName, 422)
 }

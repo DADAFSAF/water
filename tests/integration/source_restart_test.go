@@ -76,7 +76,7 @@ func checkOfflineBinding(t *testing.T, s listingServer, first sourceIdentity) {
 	path := mallRoot + "/publications/" + first.publication + "/bindings/events"
 	req, err := http.NewRequestWithContext(t.Context(), "GET", s.base+path, nil)
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	resp, err := s.client.Do(req)
 	requireDirectorySQL(t, err)
 	defer closeListingResponse(t, resp.Body)

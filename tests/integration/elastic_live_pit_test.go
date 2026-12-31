@@ -12,6 +12,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/DADAFSAF/water/internal/transport"
+
 	"github.com/DADAFSAF/water/internal/source/elasticsearch"
 	"github.com/DADAFSAF/water/internal/storage/postgres"
 )
@@ -97,7 +99,7 @@ func assertLivePITPage(t *testing.T, v map[string]any, pub string, expected ...s
 
 func pitResponse(h datasetHTTP, path, token string, body []byte) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
+	req = transport.WithClient(req, token)
 	req.Header.Set("Accept", "application/json")
 	w := httptest.NewRecorder()
 	h.handler.ServeHTTP(w, req)

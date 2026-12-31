@@ -117,7 +117,7 @@ func verifyInFlightMapping(t *testing.T, f *projectionFixture, h datasetHTTP, ro
 	raw, err := json.Marshal(window)
 	requireDirectorySQL(t, err)
 	req := httptest.NewRequest("POST", contractRoot+root+"/elapsed", strings.NewReader(string(raw)))
-	req.Header.Set("Authorization", "Bearer "+adapterToken)
+
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() { defer close(done); h.handler.ServeHTTP(rec, req) }()

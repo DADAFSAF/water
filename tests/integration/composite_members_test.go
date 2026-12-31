@@ -35,7 +35,7 @@ func TestPublishedCompositeMembers(t *testing.T) {
 		directory := transport.Directory{Bindings: store, ObservationSources: registry}
 		store.ValidateSources = directory.ValidateSources
 		pub := publishCompositeMembers(t, store)
-		clients := []transport.Client{{Token: "query", Scope: "demo", Queries: true, Timeline: true}}
+		clients := []transport.Client{{Name: "query", Scope: "demo", Queries: true, Timeline: true}}
 		h := datasetHTTP{directory.Routes(store, nil, clients, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/member-sums/population"
 		body := map[string]any{"group_id": "G", "membership_at_us": 10, "sample_at_us": 20, "as_of_us": 30}

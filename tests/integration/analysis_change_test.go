@@ -26,7 +26,7 @@ func TestPublishedPeriodConversion(t *testing.T) {
 		store.ValidateSources = d.ValidateSources
 		spec := periodPlan(t)
 		pub := publishFlow(t, store, &spec)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/analysis/population"
 		body := map[string]any{"object_id": "G", "start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20}
 		result := h.call(t, "query", "POST", path, body, 200)

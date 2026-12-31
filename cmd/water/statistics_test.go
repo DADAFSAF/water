@@ -33,7 +33,7 @@ func TestStatisticsCommands(t *testing.T) {
 			}))
 			defer server.Close()
 			var out bytes.Buffer
-			err := execute(strings.Fields("query --mode "+tc.args), server.URL, "fixture", strings.NewReader(tc.body), &out, io.Discard)
+			err := execute(strings.Fields("query --mode "+tc.args), server.URL, strings.NewReader(tc.body), &out, io.Discard)
 			if err != nil || out.String() != result {
 				t.Fatalf("statistics response %q: %v", out.String(), err)
 			}
@@ -51,7 +51,7 @@ func TestStatisticsRejectedScope(t *testing.T) {
 	for _, mode := range []string{"count", "details", "published-count"} {
 		var out, diagnostic bytes.Buffer
 		args := []string{"query", "--mode", mode, "P", "id", "requests"}
-		err := execute(args, server.URL, "fixture", strings.NewReader(`{"endpoint_id":"999"}`), &out, &diagnostic)
+		err := execute(args, server.URL, strings.NewReader(`{"endpoint_id":"999"}`), &out, &diagnostic)
 		if err == nil || out.Len() != 0 || !strings.Contains(diagnostic.String(), "HTTP 404") {
 			t.Errorf("%s accepted missing scope: %q %v", mode, out.String(), err)
 		}

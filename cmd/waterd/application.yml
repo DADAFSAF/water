@@ -1,0 +1,10 @@
+# Public defaults only. Do not put credentials in this file.
+listen: "127.0.0.1:8096"
+scope: ""
+# Optional site overrides. Source registries retain their existing JSON strings.
+# infra_url: "http://127.0.0.1:8080"
+# permissions: '{"queries":true,"timeline":true}'
+# gateway_socket: "/run/water/gateway.sock"
+# http_sources, es_sources, pg_sources, evolution_source, mcp_sources
+# mcp_gateway, mcp_self_codes
+# Configure dsn, analytics_dsn, evolution_dsn and mcp_read_token privately.

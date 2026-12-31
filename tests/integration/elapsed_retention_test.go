@@ -104,7 +104,7 @@ func (p *elapsedRefreshProbe) cancelRead(t *testing.T, s listingServer, path str
 	requireDirectorySQL(t, err)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+path, bytes.NewReader(body))
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	requestDone := make(chan mallResponse, 1)
 	go func() { requestDone <- readMallResponse(req) }()
 	select {

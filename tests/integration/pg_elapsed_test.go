@@ -48,7 +48,7 @@ func TestPGElapsed(t *testing.T) {
 		bound := catalog.BoundDraft{Scope: "P", Datasets: []catalog.DatasetBinding{elapsedTemplate(t, reg, "starts"), elapsedTemplate(t, reg, "ends")}, Elapsed: &catalog.ElapsedSpec{Start: "starts", End: "ends"}}
 		id, err := store.SaveProjectDraft(t.Context(), "writer", "elapsed", []byte("namespace: P\nsubject: item\nidentity: [id]\naxis: state\nstart: began\ntarget: done"), 0, bound)
 		requireDirectorySQL(t, err)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: "test", Queries: true, Directory: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "test", Scope: "P", Queries: true, Directory: true}}, nil, nil, nil)}
 		path := "/v1/projects/P/definitions/"
 		body := map[string]any{"revision": 1, "object_id": "x", "start_us": 0, "end_us": 40, "as_of_us": 25}
 		draft := h.call(t, "test", "POST", path+"elapsed/draft/elapsed", body, 200)
@@ -61,7 +61,7 @@ func TestPGElapsed(t *testing.T) {
 		startsOnly, err := pg.NewCountRegistry(db, fmt.Sprintf(`[{"scope":"P","source_ref":"events","resource_ref":"starts","version":"v1","schema":%q,"relation":"starts"}]`, schema))
 		requireDirectorySQL(t, err)
 		partial := transport.Directory{Bindings: store, CountSources: startsOnly}
-		reader := datasetHTTP{partial.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: "test", Queries: true}}, nil, nil, nil)}
+		reader := datasetHTTP{partial.Routes(store, nil, []transport.Client{{Name: "test", Scope: "P", Queries: true}}, nil, nil, nil)}
 		got := reader.call(t, "test", "POST", path+id+"/elapsed", body, 200)
 		end := got["end"].(map[string]any)
 		if got["elapsed_us"] != nil || end["reason"] != "source_unconfigured" || end["page"] != nil || got["start"].(map[string]any)["page"] == nil {

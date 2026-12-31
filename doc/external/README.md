@@ -196,11 +196,11 @@ Console 成员汇总沿用对象编号输入框，复合组填写 `key:[{"Name":
 
 ## 第一次调用
 
-服务管理员按[服务启动说明](../../README.md)配置 Water。调用方只需要地址和令牌。在仓库根目录用 PowerShell 运行，事先通过受信任渠道注入 WATER_TOKEN。
+服务管理员按[服务启动说明](../../README.md)配置 Water。在本机仓库根目录用 PowerShell 运行。
 
 ```powershell
 $base = 'http://127.0.0.1:8096'
-$headers = @{Authorization="Bearer $env:WATER_TOKEN"}
+$headers = @{}
 Invoke-WebRequest "$base/readyz"
 $result = Invoke-RestMethod "$base/v1/queries" -Method Post -Headers $headers -ContentType application/json -InFile testdata/lifecycle/facts-request.json
 $result.facts | Select-Object source,name,evidence_ref
@@ -248,7 +248,7 @@ property_groups:
 
 ### 通用目录操作
 
-通过 `WATER_INFRA_URL` 配置 Infra 服务的基地址，例如 `http://127.0.0.1:8080`。在 `WATER_CLIENTS` 中为调用方开启 `directory: true`，并将 `scope` 设为 Infra 的原项目 ID。目录写入需要 PostgreSQL 角色能读取及插入 `modules` 和 `endpoints`，以及更新两表的 `name`、`updated_at` 两列。
+通过 `WATER_INFRA_URL` 配置 Infra 服务的基地址，例如 `http://127.0.0.1:8080`。在 `WATER_PERMISSIONS` 中开启 `"directory":true`，并将 `WATER_SCOPE` 设为 Infra 的原项目 ID。目录写入需要 PostgreSQL 角色能读取及插入 `modules` 和 `endpoints`，以及更新两表的 `name`、`updated_at` 两列。
 
 | 操作 | 路径 |
 | --- | --- |
@@ -403,7 +403,7 @@ HTTP 观测页的 `coverage.complete` 为真时，`missing_partitions` 必须省
 
 需要按同一条件读取事实时，为该 PG 资源在 `WATER_PG_SOURCES` 配置 `"details":true`，并在发布绑定中将 `record_id` 映射到来源在项目内唯一的非空记录键。Water 在统计响应中返回 `details_supported:true`。随后可调用 `POST /v1/projects/{project}/definitions/{definition}/counts/{dataset}/details`。请求使用相同的窗口与筛选字段，再加 `page`（从 1 开始）和 `page_size`（1 至 200）。结果包含本次发布、数据集、事实记录，以及 `has_more`。OpenAPI 1.16.0 起每页都返回 `start_us`、`end_us`、`as_of_us` 和 `queried_at_us`。前两项为左闭右开的发生窗口，后两项分别为可知截止和本次请求开始时间，单位均为 Unix 微秒。排序依次按发生时间和来源记录键倒序，查询每次按当时生效的发布和可见数据重新执行。相对业务日也在每次请求重新解析。连续翻页可能看到新补入的记录。
 
-Console 在同一次页面会话中按目录路径保留接口最小耗时。上卷时省略离开层级的定位和专用筛选。统计与事实分别查询，事实翻页保持当前筛选和全量聚合。若业务日变化使后续页的实际窗口与上一页不同，Console 按新窗口重查第一页一次。汇总和事实窗口不同会显示提示。按「刷新当前范围」重新读取两者。调试本地转发时，统计和事实查询使用 `WATER_LOCAL_TOKEN`，目录分页复用已配置的 `WATER_LOCAL_DIRECTORY_TOKEN`。
+Console 在同一次页面会话中按目录路径保留接口最小耗时。上卷时省略离开层级的定位和专用筛选。统计与事实分别查询，事实翻页保持当前筛选和全量聚合。若业务日变化使后续页的实际窗口与上一页不同，Console 按新窗口重查第一页一次。汇总和事实窗口不同会显示提示。按「刷新当前范围」重新读取两者。调试本地转发时，查询按配置项目转发，目录分页需显式启用 `WATER_LOCAL_DIRECTORY=1`。
 
 <a id="published-member-sum"></a>
 ### 按发布读取成员与单时点取值
@@ -422,7 +422,7 @@ OpenAPI 1.12.0 的 `POST /v1/projects/{project}/publications/{publication}/membe
 [{"dataset":"population","service":"groups","path":"/members","contract":"groups-v1","member_sum":{"measure":"quantity","unit":"件"}}]
 ```
 
-3. 在「对象快照」填入项目、发布 ID、快照数据集 population 和对象编号 G。展开「按已发布来源汇总成员」，填写成员时点 10、取值时点 20、可知截止 30，点击「查询成员汇总」。可直接使用 CLI 复验。先按[客户端说明](clients.md#water-cli)设置 URL、令牌，将实际发布 ID 赋给 `$publication`。
+3. 在「对象快照」填入项目、发布 ID、快照数据集 population 和对象编号 G。展开「按已发布来源汇总成员」，填写成员时点 10、取值时点 20、可知截止 30，点击「查询成员汇总」。可直接使用 CLI 复验。先按[客户端说明](clients.md#water-cli)设置 URL，将实际发布 ID 赋给 `$publication`。
 
 ```powershell
 '{"group_id":"G","membership_at_us":10,"sample_at_us":20,"as_of_us":30}' | go run ./cmd/water query --mode published-member-sum demo $publication population
@@ -557,11 +557,11 @@ Content-Type: application/json
 go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -publication "$publication" -manifest "$caseFile"
 ```
 
-查询令牌从当前进程的 `WATER_TOKEN` 读取。命令只访问已发布耗时查询接口，正常输出样本名称和通过状态，失败时返回非零并报告字段类别。它核对响应中的发布 ID、对象、窗口、可知截止、耗时值和两侧证据，也接受经证据支持的预期缺失结果。来源记录和凭据不写入命令输出。远程服务使用 HTTPS，本机回环可用 HTTP。
+命令只访问已发布耗时查询接口，正常输出样本名称和通过状态，失败时返回非零并报告字段类别。它核对响应中的发布 ID、对象、窗口、可知截止、耗时值和两侧证据，也接受经证据支持的预期缺失结果。来源记录和凭据不写入命令输出。远程服务使用 HTTPS，本机回环可用 HTTP。
 
 [商城导出验收样例](../../testdata/httpobs/order-export-acceptance.json) 与商城 tools/water/sample.json 的合成记录配套，覆盖首次可见前后、更正落在窗口右界、扩大窗口和超出导出覆盖。运行 `./scripts/test-catalog.ps1 -OrderExport` 时，测试将该清单交给命令共用的只读验收器。真实验收要替换为独立核对的清单，不能从待验收响应生成预期。不要将真实清单、订单明细或凭据提交到仓库。
 
-同一份清单需要连续复核时，在上述命令末尾追加 `-rounds 30 -pause 2s`。默认只跑一轮，轮数范围 1 到 1000。多轮模式每次请求完成后再等待，默认 1 秒，允许 100 毫秒到 1 分钟。始终串行执行，清单只读取一次，发布 ID 和可知截止保持不变。每轮打印累计通过数、总耗时和最慢单次耗时。发现不一致立即退出，报告样例名称和轮次。样例名称不要包含订单号等敏感值。该命令使用 Water 查询令牌，不能直接替代 Console 浏览器会话。
+同一份清单需要连续复核时，在上述命令末尾追加 `-rounds 30 -pause 2s`。默认只跑一轮，轮数范围 1 到 1000。多轮模式每次请求完成后再等待，默认 1 秒，允许 100 毫秒到 1 分钟。始终串行执行，清单只读取一次，发布 ID 和可知截止保持不变。每轮打印累计通过数、总耗时和最慢单次耗时。发现不一致立即退出，报告样例名称和轮次。样例名称不要包含订单号等敏感值。该命令直接调用 Water，不能直接替代 Console 浏览器会话。
 
 验收工具对每侧的合并证据检查页数和容量。`pages_read` 若提供必须是 1 至 3 的整数，省略时按单页核对，后续页读取失败且保留了证据时必须提供。每页最多 200 条，多页需要有效的 `snapshot_ref` 和完整覆盖。合并结果只能证明总量是否超限，无法还原每一页的实际条数。
 
@@ -591,9 +591,9 @@ go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -public
 [字段字典](models.md)解释字段、约束和计算顺序。[OpenAPI 3.1](openapi.json) 中的 components.schemas 是跨语言类型定义。可以将文件导入支持 OpenAPI 3.1 的工具，按 operationId 生成客户端。生成后用上表的请求和响应做序列化往返测试，尤其核对复合键顺序、字段大小写和可空数组。
 
 - Go、Java、TypeScript 调用方可根据契约生成自己的 DTO。当前没有单独发布的 SDK。请勿依赖 Water 的 internal 包。
-- 工作台前端经受信任的后端调用，服务令牌留在服务端。远程连接使用 HTTPS。调用方负责任务授权和来源隔离，发送前移除凭据与无关敏感字段。
+- 工作台前端经受信任的后端调用，由后端完成身份校验。远程连接使用 HTTPS。调用方负责任务授权和来源隔离，发送前移除凭据与无关敏感字段。
 - 公共 JSON 请求和 HTTP 观测响应须为单份 UTF-8 文档，最多嵌套 100 层。每个对象的字段名在转义解码、忽略大小写后须唯一，包括嵌套对象和映射键。同名字段不能靠排列顺序选择值。重复的数组元素不受此限制。请求不合法时停止处理，来源响应不合法时不能据此认定对象不存在或覆盖完整。
-- 所有 POST 使用 Authorization 请求头，值为 `Bearer <token>`。提交单个 JSON 对象，正文最多 1 MiB，不接受未知字段、SQL 或额外 JSON。两种查询使用带时区的 RFC 3339 字符串，演化任务使用 Unix 微秒整数。请求按样例拼写，响应按原始键名解析。
+- 提交单个 JSON 对象，正文最多 1 MiB，不接受未知字段、SQL 或额外 JSON。两种查询使用带时区的 RFC 3339 字符串，演化任务使用 Unix 微秒整数。请求按样例拼写，响应按原始键名解析。
 - 文档描述推荐发送的完整结构。Go 解码器可能接受省略值或大小写变体，跨语言调用不要依赖这些宽松行为。
 
 ## 失败处理
@@ -631,8 +631,7 @@ go run ./cmd/water-verify-elapsed -base "$waterBase" -project "$project" -public
 | 状态 | 排查与处理 |
 |---|---|
 | 400 | 检查大小、字段名、时间格式、mode、定义二选一和 UUID 格式。超过 1 MiB 也可能返回 400 |
-| 401 | 检查 Bearer 令牌，避免将令牌输出到日志 |
-| 403 | 令牌有效但没有该操作权限，请核对调用方配置 |
+| 403 | 检查服务端项目范围与操作权限 |
 | 404 | 核对路由及部署版本。timeline 和演化任务还需核对发布 UUID 与服务端配置的范围 |
 | 405 | 核对 GET 和 POST |
 | 422 | 排查身份、观测版本冲突、缺失证据、状态与定义不匹配或同一时间顺序不明 |
@@ -734,7 +733,7 @@ Invoke-RestMethod "$base/v1/queries" -Method Post -Headers $headers -ContentType
 
 实测响应使用 `scope=fixed` 和 Yi `v1.2.0`。调用范围参与数据摘要和输入摘要计算，使用其他范围时这两项会变化。
 
-在 WATER_CLIENTS 的授权项中显式设置 `"evolution":true`，旧令牌默认无此权限。调用方确认单对象、单轴、输入完整性和窗口前的初始状态。提供 definition 或 publication 之一，values 按定义主键顺序填写。使用已有授权请求头可在 Water 根目录执行下列命令。
+在 WATER_PERMISSIONS 中显式设置 `"evolution":true`，默认关闭。调用方确认单对象、单轴、输入完整性和窗口前的初始状态。提供 definition 或 publication 之一，values 按定义主键顺序填写。使用已有授权请求头可在 Water 根目录执行下列命令。
 
 ```powershell
 Invoke-RestMethod "$base/v1/tasks/evolution" -Method Post -Headers $headers -ContentType application/json -InFile testdata/lifecycle/evolution.json
@@ -772,7 +771,7 @@ $run = Invoke-RestMethod $url -Headers $headers
 - 多实例共用 PostgreSQL 也只在各自进程内保留回执和幂等键。轮询、取消及同键重试应路由回受理实例。在其他实例收到 404 不代表原任务已停止。确认原实例已退出后，如需重算请显式提交并记录新 ID。只有输入和来源版本一致时才可对照重算结果。
 - 查询或取消任务时，访问检查超过 5 秒返回 504。此时不能确认任务状态，不视为任务过期或取消成功。先用原 ID 查询，不重新提交。任务过期、服务重启后原 ID 不可用，或当前调用方无权查看该任务时返回 404。
 - `POST /v1/runs/{id}/cancel` 返回当前快照。取消已结束任务不会改变终态。任务从受理起最多 5 分钟，包含排队。Yi 已开始的计算返回后才能释放执行槽。
-- 查询和取消必须由原客户端在原范围内发起，仍需演化权限。发布和来源访问会再次校验。取回时任务不可用、无权读取、已清理或进程重启均返回 404。未认证返回 401，缺演化权限返回 403。
+- 查询和取消必须由原客户端在原范围内发起，仍需演化权限。发布和来源访问会再次校验。取回时任务不可用、无权读取、已清理或进程重启均返回 404。缺演化权限返回 403。
 - 异步来源要求 PostgreSQL 普通表或分区表，当前角色需有 schema 的 USAGE 和整表 SELECT，且不能对该角色启用行级过滤。不符合条件的异步提交返回 403。下文的授权视图适用于同步调用。异步模式不要求扩大数据库权限。
 - 每进程最多同时执行 2 个异步任务。排队与运行合计最多 32 个，连同未过期的终态共限 128 条。请求体上限 1 MiB。每个未完成任务预留 2 MiB，结束后按结果实际编码字节数计入 64 MiB 总预算。单份结果超过 2 MiB 返回 `result_too_large`。终态保留 5 分钟，查询和同键重发不续期。
 - [客户端配额](../knowledge/业务语义与分析平台设计.md#evolution-quota)按启用演化权限的客户端数量划分。例如两个客户端各有 1 个执行槽、16 个未完成名额、64 条总记录和 32 MiB 载荷预算。即使另一个客户端空闲，也不借用其额度。所有额度只在当前进程内有效，提交、查询、取消须路由到同一进程，重启不恢复。
@@ -797,10 +796,10 @@ $run = Invoke-RestMethod $url -Headers $headers
 }
 ```
 
-服务默认关闭来源读取。启用时给 `waterd` 单独提供 `WATER_EVOLUTION_DSN`，使用只能读取授权视图的独立账号。另把以下 YAML 文本作为 `WATER_EVOLUTION_SOURCE` 的值。示例客户端需在 `WATER_CLIENTS` 中配置 `name=reader`、`scope=demo` 和 `evolution=true`。替换为实际发布 UUID，发布定义的身份字段必须与 `keys` 相符。
+服务默认关闭来源读取。启用时给 `waterd` 单独提供 `WATER_EVOLUTION_DSN`，使用只能读取授权视图的独立账号。另把以下 YAML 文本作为 `WATER_EVOLUTION_SOURCE` 的值。示例服务需配置 WATER_SCOPE=demo 和 WATER_PERMISSIONS=`{"evolution":true}`。替换为实际发布 UUID，发布定义的身份字段必须与 `keys` 相符。
 
 ```yaml
-client: reader
+client: default
 publication: b32c2e9d-aed0-4cb3-aef5-c67e86d3e824
 version: v1
 keys: {sku: sku}
@@ -863,7 +862,7 @@ binding:
 
 同步调用遇到无效声明或超过读取上限仍返回 HTTP 503，错误消息带对应原因。异步任务进入 `failed` 后读取 `problem.code`。这两类错误都不返回部分轨迹。
 
-Console 接入复用 `POST /v1/tasks/evolution`、`GET /v1/runs/{run_id}` 和 `POST /v1/runs/{run_id}/cancel`。本地 Console 转发配置可随原有 `WATER_LOCAL_PORT`、`WATER_LOCAL_PROJECT`、`WATER_LOCAL_TOKEN` 加入 `WATER_LOCAL_EVOLUTION_TOKEN`。令牌对应账号需有同一范围内的演化权限，保持在服务端。
+Console 接入复用 `POST /v1/tasks/evolution`、`GET /v1/runs/{run_id}` 和 `POST /v1/runs/{run_id}/cancel`。本地 Console 转发演化请求时，目标实例需具备同一项目范围内的演化权限。
 
 ### 演化结果的追溯信息
 
@@ -883,7 +882,7 @@ Console 接入复用 `POST /v1/tasks/evolution`、`GET /v1/runs/{run_id}` 和 `P
 
 ### 调用方留存和重放
 
-[PowerShell 7.2 工具](../../scripts/replay-evolution.ps1) 访问本机 127.0.0.1 的 Water 服务，默认端口 8096，可传 `-Port`。通过受保护的环境变量 WATER_TOKEN 提供演化权限。每次重放仍然要通过服务端授权。不要把令牌写到输入文件里。
+[PowerShell 7.2 工具](../../scripts/replay-evolution.ps1) 访问本机 127.0.0.1 的 Water 服务，默认端口 8096，可传 `-Port`。需在本机服务上开启演化权限。
 
 留存文件包含**原始请求全文**及成功响应，可能包括截止后才可见的记录。Base64 无加密作用。只在获准保存整份输入时使用，输出到已限制访问的目录。内联定义随请求保存。使用 publication 时还需保留原范围下的发布记录和定义库备份，工具不会导出目录。
 
@@ -1043,7 +1042,7 @@ Get-Content -Raw testdata/lifecycle/property-history.json | go run ./cmd/water q
 
 ### 调用
 
-`POST /v1/projects/{project}/publications/{publication}/analysis/{dataset}`，或在设置 `WATER_BASE_URL` 与 `WATER_TOKEN` 后执行 `water query --mode analysis PROJECT PUBLICATION DATASET`，从标准输入读取同一份 JSON。需要对应项目的 queries 能力，含 timeline 步骤还需 timeline 能力。
+`POST /v1/projects/{project}/publications/{publication}/analysis/{dataset}`，或在设置 `WATER_BASE_URL` 后执行 `water query --mode analysis PROJECT PUBLICATION DATASET`，从标准输入读取同一份 JSON。需要对应项目的 queries 能力，含 timeline 步骤还需 timeline 能力。
 
 ```json
 {"object_id":"G","start_us":0,"end_us":10,"at_us":9,"as_of_us":20,"time_role":"finish"}

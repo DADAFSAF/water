@@ -6,8 +6,10 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"os"
+	"net/netip"
+
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/DADAFSAF/water/internal/adapter/yi"
@@ -32,11 +34,20 @@ func main() {
 }
 
 func serve() error {
-	dsn, token, scope := os.Getenv("WATER_DSN"), os.Getenv("WATER_TOKEN"), os.Getenv("WATER_SCOPE")
-	if dsn == "" {
+	cfg, err := loadApplication()
+	if err != nil {
+		return err
+	}
+	addr := cfg.Listen
+	endpoint, err := netip.ParseAddrPort(addr)
+	if err != nil || !endpoint.Addr().IsLoopback() || endpoint.Port() == 0 || endpoint.Addr().Zone() != "" {
+		return errors.New("WATER_LISTEN requires a loopback IP")
+	}
+	dsn, scope := cfg.DSN, cfg.Scope
+	if strings.TrimSpace(dsn) == "" {
 		return errors.New("require WATER_DSN")
 	}
-	clients, directory, err := configureClients(scope, token)
+	clients, directory, err := cfg.configureClients(scope)
 	if err != nil {
 		return err
 	}
@@ -50,20 +61,16 @@ func serve() error {
 		}
 	}()
 	db.SetMaxOpenConns(catalogConnections)
-	addr := os.Getenv("WATER_LISTEN")
-	if addr == "" {
-		addr = "127.0.0.1:8096"
-	}
-	return serveConfigured(db, dsn, addr, directory, clients)
+	return cfg.serveConfigured(db, dsn, addr, directory, clients)
 }
 
-func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory, clients []transport.Client) error {
-	history, closeSource, err := openHistory(dsn, clients)
+func (cfg applicationSettings) serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory, clients []transport.Client) error {
+	history, closeSource, err := cfg.openHistory(dsn, clients)
 	if err != nil {
 		return err
 	}
 	defer closeSource()
-	counts, closeCounts, err := openCounts(dsn)
+	counts, closeCounts, err := cfg.openCounts(dsn)
 	if err != nil {
 		return err
 	}
@@ -79,7 +86,12 @@ func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory
 			limits.Clients++
 		}
 	}
-	runs, err := task.NewRunner(limits, transport.RunAccess(store, clients, history), yi.ApplyContext)
+	authorize := transport.RunAccess(store, clients, history)
+	if cfg.GatewaySocket != "" {
+		limits.ByProject, limits.Clients = true, 2
+		authorize = directory.ProjectRunAccess(store, history)
+	}
+	runs, err := task.NewRunner(limits, authorize, yi.ApplyContext)
 	if err != nil {
 		return err
 	}
@@ -93,18 +105,24 @@ func serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory
 		return store.CheckReadiness(ctx, checkDirectory)
 	})
 	defer drain()
-	server := http.Server{Addr: addr, Handler: directory.Routes(store, ready, clients, yi.ApplyContext, history, runs),
+	server := http.Server{Addr: addr, Handler: http.NewCrossOriginProtection().Handler(directory.Routes(store, ready, clients, yi.ApplyContext, history, runs)),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: budget.Write, IdleTimeout: 30 * time.Second}
+	if cfg.GatewaySocket != "" {
+		return serveGateway(&server, cfg.GatewaySocket, directory.Gateway(server.Handler, clients[0]))
+	}
 	return serveHTTP(&server)
 }
 
-func configureClients(scope, token string) ([]transport.Client, transport.Directory, error) {
+func (cfg applicationSettings) configureClients(scope string) ([]transport.Client, transport.Directory, error) {
 	var directory transport.Directory
-	clients, err := transport.Clients(os.Getenv("WATER_CLIENTS"), scope, token)
+	if cfg.GatewaySocket != "" {
+		scope = "gateway"
+	}
+	clients, err := transport.Clients(cfg.Permissions, scope)
 	if err != nil {
 		return nil, directory, err
 	}
-	if origin := os.Getenv("WATER_INFRA_URL"); origin != "" {
+	if origin := cfg.InfraURL; origin != "" {
 		projects, err := infra.NewProjects(origin)
 		if err != nil {
 			return nil, directory, err
@@ -112,16 +130,16 @@ func configureClients(scope, token string) ([]transport.Client, transport.Direct
 		directory.ProjectExists = projects.Exists
 		directory.ProjectLookup = projects.Lookup
 	}
-	if raw := os.Getenv("WATER_HTTP_SOURCES"); raw != "" {
+	if raw := cfg.HTTPSources; raw != "" {
 		directory.ObservationSources, err = httpobs.NewRegistry(raw)
 		if err != nil {
 			return nil, directory, err
 		}
 	}
-	if err = configureGateway(&directory); err != nil {
+	if err = cfg.configureGateway(&directory); err != nil {
 		return nil, directory, err
 	}
-	if raw := os.Getenv("WATER_ES_SOURCES"); raw != "" {
+	if raw := cfg.ESSources; raw != "" {
 		directory.SearchSources, err = elasticsearch.NewRegistry(raw)
 		if err != nil {
 			return nil, directory, err
@@ -130,8 +148,8 @@ func configureClients(scope, token string) ([]transport.Client, transport.Direct
 	return clients, directory, nil
 }
 
-func openCounts(catalogDSN string) (*source.CountRegistry, func(), error) {
-	dsn, raw := os.Getenv("WATER_ANALYTICS_DSN"), os.Getenv("WATER_PG_SOURCES")
+func (cfg applicationSettings) openCounts(catalogDSN string) (*source.CountRegistry, func(), error) {
+	dsn, raw := cfg.AnalyticsDSN, cfg.PGSources
 	if dsn == "" && raw == "" {
 		return nil, func() {}, nil
 	}
@@ -156,8 +174,8 @@ func openCounts(catalogDSN string) (*source.CountRegistry, func(), error) {
 	return counts, closeDB, nil
 }
 
-func openHistory(dsn string, clients []transport.Client) (*task.History, func(), error) {
-	mapping, sourceDSN := os.Getenv("WATER_EVOLUTION_SOURCE"), os.Getenv("WATER_EVOLUTION_DSN")
+func (cfg applicationSettings) openHistory(dsn string, clients []transport.Client) (*task.History, func(), error) {
+	mapping, sourceDSN := cfg.EvolutionSource, cfg.EvolutionDSN
 	if mapping == "" && sourceDSN == "" {
 		return nil, func() {}, nil
 	}
@@ -180,7 +198,7 @@ func openHistory(dsn string, clients []transport.Client) (*task.History, func(),
 		return nil, nil, err
 	}
 	if !slices.ContainsFunc(clients, func(c transport.Client) bool {
-		return c.Evolution && c.Name == history.Client && c.Scope == history.Scope
+		return c.Evolution && (cfg.GatewaySocket != "" || c.Name == history.Client && c.Scope == history.Scope)
 	}) {
 		closeSource()
 		return nil, nil, errors.New("evolution source has no authorized client")

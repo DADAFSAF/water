@@ -176,6 +176,6 @@ func snapshotRouter(t *testing.T, store postgres.Store, address string) (dataset
 	requireDirectorySQL(t, err)
 	token := strings.Repeat("t", 32)
 	router := (transport.Directory{Bindings: store, ObservationSources: registry}).Routes(store, nil,
-		[]transport.Client{{Name: "console", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)
+		[]transport.Client{{Name: token, Scope: "P", Queries: true}}, nil, nil, nil)
 	return datasetHTTP{router}, "/v1/projects/P/publications/" + pub, token
 }

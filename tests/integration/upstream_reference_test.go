@@ -101,7 +101,7 @@ func verifyUpstream(t *testing.T, store postgres.Store, r *pg.CountRegistry, tc 
 	id, pub := publishUpstream(t, store, r)
 	token := strings.Repeat("x", 32)
 	dir := transport.Directory{Store: store, Bindings: store, CountSources: r}
-	api := datasetHTTP{dir.Routes(store, nil, []transport.Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)}
+	api := datasetHTTP{dir.Routes(store, nil, []transport.Client{{Name: token, Scope: "P", Queries: true}}, nil, nil, nil)}
 	path := "/v1/projects/P/definitions/" + id + "/sql-results/facts"
 	for _, check := range []struct {
 		cutoff int

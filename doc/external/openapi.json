@@ -9,11 +9,6 @@
       "url": "/"
     }
   ],
-  "security": [
-    {
-      "Bearer": []
-    }
-  ],
   "paths": {
     "/v1/projects/{project}/definitions/{definition}/history": {
       "get": {
@@ -73,26 +68,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -338,26 +313,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -722,26 +677,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -1226,26 +1161,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -1439,26 +1354,6 @@
               }
             },
             "description": "组或时间无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -1706,26 +1601,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -1913,26 +1788,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -2328,26 +2183,6 @@
               }
             },
             "description": "对象、修订、窗口、页长或请求字段无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -2984,26 +2819,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -3249,26 +3064,6 @@
               }
             },
             "description": "分页参数无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
             "content": {
               "application/json": {
                 "schema": {
@@ -3860,26 +3655,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -4432,26 +4207,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -4675,26 +4430,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -5111,26 +4846,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -5615,26 +5330,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -6329,26 +6024,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -6651,26 +6326,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -7258,26 +6913,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -7530,26 +7165,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -7859,26 +7474,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -8129,26 +7724,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -8538,26 +8113,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -8773,26 +8328,6 @@
               }
             },
             "description": "对象、修订、窗口、页长或请求字段无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -9039,26 +8574,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -9200,26 +8715,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -9621,26 +9116,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -9907,26 +9382,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -10143,26 +9598,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "凭据无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -10418,26 +9853,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -10556,26 +9971,6 @@
               }
             },
             "description": "参数或请求体无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
             "content": {
               "application/json": {
                 "schema": {
@@ -10796,26 +10191,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -10917,26 +10292,6 @@
               }
             },
             "description": "参数或请求体无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
             "content": {
               "application/json": {
                 "schema": {
@@ -11211,26 +10566,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -11349,26 +10684,6 @@
               }
             },
             "description": "参数或请求体无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
             "content": {
               "application/json": {
                 "schema": {
@@ -11657,26 +10972,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -11778,26 +11073,6 @@
               }
             },
             "description": "参数或请求体无效",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "缺少有效凭据",
             "content": {
               "application/json": {
                 "schema": {
@@ -11917,7 +11192,6 @@
     "/readyz": {
       "get": {
         "operationId": "ready",
-        "security": [],
         "responses": {
           "200": {
             "headers": {
@@ -11986,26 +11260,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
             "content": {
               "text/plain": {
                 "schema": {
@@ -12113,26 +11367,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "422": {
             "headers": {
               "X-Request-ID": {
@@ -12226,26 +11460,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "422": {
             "headers": {
               "X-Request-ID": {
@@ -12326,26 +11540,6 @@
               }
             },
             "description": "请求无效。timeline_request_invalid、timeline_definition_selection_invalid、timeline_definition_too_large、timeline_publication_invalid 或 timeline_cutoff_invalid。",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
             "content": {
               "text/plain": {
                 "schema": {
@@ -12464,7 +11658,6 @@
     },
     "/openapi.json": {
       "get": {
-        "security": [],
         "operationId": "getContract",
         "responses": {
           "200": {
@@ -12522,26 +11715,6 @@
               }
             },
             "description": "请求无效",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
             "content": {
               "text/plain": {
                 "schema": {
@@ -12801,26 +11974,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -12935,26 +12088,6 @@
               }
             }
           },
-          "401": {
-            "headers": {
-              "X-Request-ID": {
-                "$ref": "#/components/headers/RequestID"
-              }
-            },
-            "description": "未授权",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "403": {
             "headers": {
               "X-Request-ID": {
@@ -13048,12 +12181,6 @@
           "type": "string",
           "minLength": 1
         }
-      }
-    },
-    "securitySchemes": {
-      "Bearer": {
-        "type": "http",
-        "scheme": "bearer"
       }
     },
     "schemas": {

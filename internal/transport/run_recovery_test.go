@@ -32,7 +32,7 @@ func (p *runCatalogProbe) Read(context.Context, string, string) (semantic.Defini
 
 func TestRunCatalogRecovery(t *testing.T) {
 	store := new(runCatalogProbe)
-	clients := []Client{{Name: "owner", Scope: "P", Token: "testonly", Evolution: true}}
+	clients := []Client{{Name: "owner", Scope: "P", Evolution: true}}
 	started := make(chan struct{})
 	engine := func(ctx context.Context, _, _ string, _ task.Request) (task.Result, *task.Problem) {
 		close(started)
@@ -47,7 +47,7 @@ func TestRunCatalogRecovery(t *testing.T) {
 	h := RunRoutes(store, nil, clients, yi.ApplyContext, nil, runs)
 	body := `{"publication":"` + declarationID + `","values":["x"],"initial_state":"A","window_start_us":0,"window_end_us":30,"as_of_us":40,"changes":[]}`
 	r := httptest.NewRequest("POST", "/v1/tasks/evolution", strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer testonly")
+
 	r.Header.Set("Prefer", "respond-async")
 	r.Header.Set("Idempotency-Key", "same")
 	receipt := httptest.NewRecorder()
@@ -73,7 +73,7 @@ func TestRunCatalogRecovery(t *testing.T) {
 	} {
 		store.state.Store(tc.mode)
 		req := httptest.NewRequest(tc.method, path+tc.suffix, nil)
-		req.Header.Set("Authorization", "Bearer testonly")
+
 		req.Header.Set("Accept", "application/json")
 		out := httptest.NewRecorder()
 		h.ServeHTTP(out, req)

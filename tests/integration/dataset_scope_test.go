@@ -68,7 +68,7 @@ func datasetRouter(t *testing.T, s postgres.Store) (datasetHTTP, string, string)
 	registry, err := httpobs.NewRegistry(`[{"scope":"P","service":"test","contract":"v1","url":"http://127.0.0.1:1/samples"}]`)
 	requireDirectorySQL(t, err)
 	directory := transport.Directory{Store: s, Bindings: s, ObservationSources: registry, ProjectExists: func(context.Context, string) (bool, error) { return true, nil }}
-	clients := []transport.Client{{Name: "tester", Scope: "P", Token: token, Directory: true, Queries: true}, {Name: "peer", Scope: "Q", Token: peer, Directory: true}}
+	clients := []transport.Client{{Name: token, Scope: "P", Directory: true, Queries: true}, {Name: peer, Scope: "Q", Directory: true}}
 	return datasetHTTP{directory.Routes(s, nil, clients, nil, nil, nil)}, token, peer
 }
 
@@ -96,7 +96,7 @@ func (h datasetHTTP) call(t *testing.T, token, method, path string, body any, wa
 	data, err := json.Marshal(body)
 	requireDirectorySQL(t, err)
 	request := httptest.NewRequest(method, path, strings.NewReader(string(data)))
-	request.Header.Set("Authorization", "Bearer "+token)
+	request = transport.WithClient(request, token)
 	request.Header.Set("Accept", "application/json")
 	response := httptest.NewRecorder()
 	h.handler.ServeHTTP(response, request)

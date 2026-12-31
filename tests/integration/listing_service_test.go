@@ -11,12 +11,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DADAFSAF/water/internal/adapter/yi"
+	source "github.com/DADAFSAF/water/internal/source/postgres"
+	"github.com/DADAFSAF/water/internal/transport"
 
 	"github.com/DADAFSAF/water/internal/storage/postgres"
 	"github.com/DADAFSAF/water/internal/task"
@@ -31,19 +37,19 @@ func TestListingWaterd(t *testing.T) {
 }
 
 type waterdFixture struct {
-	stderr                                               io.Writer
-	gateway, toolSources                                 string
-	analytics, emulator                                  string
-	readerToken, secondToken, directoryToken, queryToken string
-	binary, algorithm, catalogDSN, sourceDSN, mapping    string
-	infraURL, httpSources, esSources, workDir            string
+	stderr                                            io.Writer
+	gateway, toolSources                              string
+	analytics, emulator                               string
+	readerToken                                       string
+	binary, algorithm, catalogDSN, sourceDSN, mapping string
+	infraURL, httpSources, esSources, workDir         string
 }
 
 func (f listingSource) buildWaterd(t *testing.T, store postgres.Store) waterdFixture {
 	t.Helper()
 	fixture := buildCatalogWaterd(t, store)
 	fixture.sourceDSN = os.Getenv("WATER_TEST_DSN") + " search_path=" + f.schema + " role=" + f.role
-	fixture.mapping = strings.Replace(listingMapping, "SOURCE_SCHEMA", f.schema, 1)
+	fixture.mapping = strings.Replace(strings.Replace(listingMapping, "client: reader", "client: default", 1), "SOURCE_SCHEMA", f.schema, 1)
 	return fixture
 }
 
@@ -77,20 +83,7 @@ type listingServer struct {
 
 func (f waterdFixture) clientConfig(t *testing.T) string {
 	t.Helper()
-	clients := []map[string]any{{
-		"name": "reader", "scope": "demo", "token": f.readerToken, "evolution": true,
-		"queries": f.infraURL != "", "directory": f.infraURL != "" && f.directoryToken == "",
-	}}
-	if f.directoryToken != "" {
-		clients = append(clients, map[string]any{"name": "directory", "scope": "demo", "token": f.directoryToken, "directory": true, "queries": true})
-	}
-	if f.queryToken != "" {
-		clients = append(clients, map[string]any{"name": "query", "scope": "demo", "token": f.queryToken, "queries": true})
-	}
-	if f.secondToken != "" {
-		clients = append(clients, map[string]any{"name": "peer", "scope": "demo", "token": f.secondToken, "evolution": true})
-	}
-	raw, err := json.Marshal(clients)
+	raw, err := json.Marshal(map[string]bool{"evolution": true, "queries": f.infraURL != "", "directory": f.infraURL != ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +122,7 @@ func (f waterdFixture) withProcess(t *testing.T, pub string, want int, verify fu
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "WATER_LISTEN="+addr, "WATER_DSN="+f.catalogDSN, "WATER_CLIENTS="+f.clientConfig(t))
+	cmd.Env = append(cmd.Env, "WATER_LISTEN="+addr, "WATER_DSN="+f.catalogDSN, "WATER_SCOPE=demo", "WATER_PERMISSIONS="+f.clientConfig(t))
 	if f.analytics != "" {
 		cmd.Env = append(cmd.Env, "WATER_ANALYTICS_DSN="+f.sourceDSN, "WATER_PG_SOURCES="+f.analytics)
 	}
@@ -186,8 +179,10 @@ func (s listingServer) post(t *testing.T, pub string, cut int64, status int) []b
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Content-Type", "application/json")
+	// A legacy caller may still send a secret. Never echo it.
+	req.Header.Set("Authorization", "Bearer "+s.token)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -251,22 +246,27 @@ func (f listingSource) verifyService(t *testing.T, store postgres.Store, pool *s
 			t.Fatal("load test wrote catalog rows")
 		}
 	})
-	binary.secondToken = rand.Text() + rand.Text()
+
 	binary.withServer(t, first, func(s listingServer) {
 		if !reflect.DeepEqual(s.run(t, 45), original) {
 			t.Fatal("restart changed original result")
 		}
 		s.readRun(t, runID, false, http.StatusNotFound)
 		f.checkServiceAccess(t, s, original)
-		peer := s
-		peer.token = binary.secondToken
+		s, peer := f.quotaServers(t, store, first, binary.algorithm)
+		// The go test executable can omit module metadata. Only its algorithm
+		// label changes. All digests and the production binary remain checked.
+		expected := original
+		proof := *original.Provenance
+		proof.AlgorithmVersion = s.algorithm
+		expected.Provenance = &proof
 		// Reserving all 16 slots requires the full 32 MiB before retaining any results.
 		before := taskTableCounts(t, pool)
-		f.checkQuotas(t, s, peer, original)
+		f.checkQuotas(t, s, peer, expected)
 		if taskTableCounts(t, pool) != before {
 			t.Fatal("mixed submissions changed catalog row counts")
 		}
-		checkSlowUploads(t, s, peer, original)
+		checkSlowUploads(t, s, peer, expected)
 	})
 	t.Logf("five waterd processes: publication switch, restart and access recovery passed with %s", binary.algorithm)
 }
@@ -339,4 +339,33 @@ func (f waterdFixture) checkPeerIsolation(t *testing.T, primary listingServer, w
 	if !reflect.DeepEqual(got.Result, &want) {
 		t.Fatal("primary result changed after peer shutdown")
 	}
+}
+
+// Exercise per-client fairness with two trusted in-process callers sharing
+// one handler and runner. A standalone waterd has one fixed identity.
+func (f listingSource) quotaServers(t *testing.T, store postgres.Store, pub, algorithm string) (listingServer, listingServer) {
+	t.Helper()
+	clients := []transport.Client{{Name: "default", Scope: "demo", Evolution: true}, {Name: "peer", Scope: "demo", Evolution: true}}
+	mapping := strings.NewReplacer("SOURCE_SCHEMA", f.schema, "PUBLICATION_ID", pub, "client: reader", "client: default").Replace(listingMapping)
+	history, err := source.NewHistory(f.reader, mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := task.Limits{Workers: 2, Pending: 32, Entries: 128, PayloadBytes: 2 << 20, Retention: 5 * time.Minute, Clients: 2}
+	runs, err := task.NewRunner(limits, transport.RunAccess(store, clients, history), yi.ApplyContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runs.Close)
+	handler := transport.RunRoutes(store, nil, clients, yi.ApplyContext, history, runs)
+	info, ok := debug.ReadBuildInfo()
+	if !ok || len(info.Deps) == 0 {
+		algorithm = "water/evolution/v1;yi@unknown"
+	}
+	bind := func(name string) listingServer {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, transport.WithClient(r, name)) }))
+		t.Cleanup(srv.Close)
+		return listingServer{client: srv.Client(), base: srv.URL, publication: pub, algorithm: algorithm, token: rand.Text()}
+	}
+	return bind("default"), bind("peer")
 }

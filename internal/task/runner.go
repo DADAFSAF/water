@@ -18,6 +18,7 @@ import (
 // Pending defaults to Entries. Clients counts authorized evolution clients;
 // zero uses a single shared quota. Pending * PayloadBytes is the payload budget.
 type Limits struct {
+	ByProject                                        bool // Share a project quota across all verified callers.
 	Workers, Pending, Entries, PayloadBytes, Clients int
 	Retention                                        time.Duration
 }
@@ -127,7 +128,7 @@ func (r *Runner) Submit(ctx context.Context, client, key string, src Source, in 
 }
 
 func (r *Runner) admit(e *entry) (string, error) {
-	if !r.fits(e.key.client) {
+	if !r.fits(r.quotaKey(e)) {
 		return "", ErrCapacity
 	}
 	e.id = rand.Text()
@@ -156,7 +157,7 @@ func (r *Runner) dispatch() {
 		e.queued = nil
 		e.state = Running
 		r.active++
-		r.working[e.key.client]++
+		r.working[r.quotaKey(e)]++
 		r.workers.Add(1)
 		data, h := e.payload, e.history
 		e.payload, e.history = nil, nil
@@ -173,9 +174,9 @@ func (r *Runner) execute(e *entry, data []byte, h *History) {
 		r.finish(e, state, payload)
 	}
 	r.active--
-	r.working[e.key.client]--
-	if r.working[e.key.client] == 0 {
-		delete(r.working, e.key.client)
+	r.working[r.quotaKey(e)]--
+	if r.working[r.quotaKey(e)] == 0 {
+		delete(r.working, r.quotaKey(e))
 	}
 	r.dispatch()
 }

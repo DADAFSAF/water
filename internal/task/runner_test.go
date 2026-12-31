@@ -422,3 +422,33 @@ func TestOnlySourceCanConfirmHistoryCoverage(t *testing.T) {
 		t.Fatal(got, problem)
 	}
 }
+
+func TestRunnerProjectQuota(t *testing.T) {
+	r, err := task.NewRunner(task.Limits{ByProject: true, Clients: 2, Workers: 2, Pending: 2, Entries: 2, PayloadBytes: 1 << 20, Retention: time.Minute}, permit, yi.ApplyContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	src, req := sample()
+	a, err := r.Submit(t.Context(), "alice", "same", src, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := r.Submit(t.Context(), "alice", "same", src, req); err != nil || id != a {
+		t.Fatal("receipt changed", err)
+	}
+	if _, err := r.Submit(t.Context(), "bob", "other", src, req); !errors.Is(err, task.ErrCapacity) {
+		t.Fatal("project quota bypassed", err)
+	}
+	src.Scope = "other"
+	b, err := r.Submit(t.Context(), "alice", "same", src, req)
+	if err != nil || a == b {
+		t.Fatal("project collision", err)
+	}
+	if _, err := r.Cancel(t.Context(), "alice", "demo", b); !errors.Is(err, task.ErrUnavailable) {
+		t.Fatal("cross project cancel", err)
+	}
+	if _, err := r.Lookup(t.Context(), "bob", "other", b); !errors.Is(err, task.ErrUnavailable) {
+		t.Fatal("cross caller read", err)
+	}
+}

@@ -4,7 +4,7 @@ package integration
 
 import (
 	"bytes"
-	"crypto/rand"
+
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -69,7 +69,6 @@ func TestConsoleConfigurationSmoke(t *testing.T) {
 		binary.infraURL = upstream.URL
 		binary.httpSources = consoleMallSources(t, upstream.URL)
 		binary.workDir = t.TempDir()
-		binary.directoryToken = rand.Text() + rand.Text()
 		binary.withServer(t, "", func(s listingServer) {
 			verifyCLIRun(t, cli, s)
 			addr, err := url.Parse(s.base)
@@ -78,8 +77,8 @@ func TestConsoleConfigurationSmoke(t *testing.T) {
 			}
 			cmd := exec.CommandContext(t.Context(), "node", "node_modules/@playwright/test/cli.js", "test", "--config", "water-live.config.mjs", "--workers", "1")
 			cmd.Dir = console
-			cmd.Env = append(consoleTestEnv(os.Environ()), "WATER_SMOKE_REGISTRY="+control.URL, "WATER_SMOKE_CLI="+cli, "WATER_SMOKE_CONTRACT="+spec, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo", "WATER_LOCAL_TOKEN="+s.token,
-				"WATER_LOCAL_DIRECTORY_TOKEN="+binary.directoryToken, "WATER_SMOKE_PROJECT=demo", "PLAYWRIGHT_CHANNEL=msedge")
+			cmd.Env = append(consoleTestEnv(os.Environ()), "WATER_SMOKE_REGISTRY="+control.URL, "WATER_SMOKE_CLI="+cli, "WATER_SMOKE_CONTRACT="+spec, "WATER_LOCAL_PORT="+addr.Port(), "WATER_LOCAL_PROJECT=demo",
+				"WATER_LOCAL_DIRECTORY=1", "WATER_SMOKE_PROJECT=demo", "PLAYWRIGHT_CHANNEL=msedge")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("Console browser integration: %v: %s", err, out)
@@ -254,7 +253,7 @@ func verifyCLIRun(t *testing.T, cli string, s listingServer) {
 	requireDirectorySQL(t, err)
 	call := func(action, key string) map[string]any {
 		cmd := exec.CommandContext(t.Context(), cli, "run", action, key)
-		cmd.Env = append(consoleTestEnv(os.Environ()), "WATER_BASE_URL="+s.base, "WATER_TOKEN="+s.token)
+		cmd.Env = append(consoleTestEnv(os.Environ()), "WATER_BASE_URL="+s.base)
 		if action == "start" {
 			cmd.Stdin = bytes.NewReader(sample)
 		}

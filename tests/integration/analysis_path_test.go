@@ -95,7 +95,7 @@ func TestPublishedCompositePath(t *testing.T) {
 		d := transport.Directory{Bindings: store, ObservationSources: reg}
 		store.ValidateSources = d.ValidateSources
 		pub := publishCompositePath(t, store)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "query", Scope: "demo", Queries: true}}, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/analysis/population"
 		body := map[string]any{"start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20, "object_id": "C"}
 		h.call(t, "query", "POST", path, body, 422)

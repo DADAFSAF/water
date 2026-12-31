@@ -33,17 +33,17 @@ func (draftCompletedAtDeadline) ReadProjectDraft(ctx context.Context, _, _ strin
 
 func requestDraftPreview(t *testing.T, bindings BindingStore, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	const token = "test-draft-authorization-token-01"
+
 	reg, err := httpobs.NewRegistry(`[{"scope":"P","service":"unused","contract":"v1","url":"http://127.0.0.1:1/events"}]`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := Directory{Bindings: bindings, ObservationSources: reg}
-	client := Client{Name: "reader", Scope: "P", Token: token, Queries: true, Directory: true}
+	client := Client{Name: "reader", Scope: "P", Queries: true, Directory: true}
 	handler := d.Routes(nil, nil, []Client{client}, nil, nil, nil)
 	r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/definitions/shipping/draft/elapsed",
 		strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+token)
+
 	r.Header.Set("Accept", "application/json")
 	out := httptest.NewRecorder()
 	handler.ServeHTTP(out, r)
@@ -128,7 +128,7 @@ func TestElapsedPreviewCancelledBeforeDraft(t *testing.T) {
 	cancel()
 	store := new(observationDraftStore)
 	req := httptest.NewRequestWithContext(ctx, "POST", "/v1/projects/P/definitions/sample/draft/elapsed", strings.NewReader(previewBody))
-	req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+	req = WithClient(req, "both")
 	out := httptest.NewRecorder()
 	previewRouter(Directory{Bindings: store}).ServeHTTP(out, req)
 	if out.Code != http.StatusGatewayTimeout || store.calls.Load() != 0 {

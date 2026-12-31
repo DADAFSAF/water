@@ -73,7 +73,7 @@ func TestPublishedAnalysis(t *testing.T) {
 		d := transport.Directory{Bindings: store, ObservationSources: reg}
 		store.ValidateSources = d.ValidateSources
 		pub := publishAnalysis(t, store)
-		clients := []transport.Client{{Token: "query", Scope: "demo", Queries: true}, {Token: "other", Scope: "other", Queries: true}}
+		clients := []transport.Client{{Name: "query", Scope: "demo", Queries: true}, {Name: "other", Scope: "other", Queries: true}}
 		h := datasetHTTP{d.Routes(store, nil, clients, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/analysis/population"
 		body := map[string]any{"object_id": "G", "start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20}
@@ -173,7 +173,7 @@ func TestPublishedDurationUnits(t *testing.T) {
 		var plan workflow.Plan
 		requireDirectorySQL(t, json.Unmarshal([]byte(`{"time_roles":["finish"],"steps":[{"id":"mean","op":"average","property":"elapsed","type":"duration","kind":"duration","unit":"ms","bound_unit":"s"}]}`), &plan))
 		pub := publishFlow(t, store, &plan)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "q", Scope: "demo", Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "q", Scope: "demo", Queries: true}}, nil, nil, nil)}
 		nullUnit.Store(true)
 		drift := h.call(t, "q", "POST", "/v1/projects/demo/publications/"+pub+"/analysis/population", map[string]any{"object_id": "G", "start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20}, 502)
 		if drift["code"] != "field_drift" || drift["drift"].(map[string]any)["actual"] != "null" || drift["report"] != nil {
@@ -269,7 +269,7 @@ func TestAnalysisStateSources(t *testing.T) {
 		requireDirectorySQL(t, err)
 		pub, err := store.Switch(t.Context(), catalog.Change{Definition: id, Scope: "demo", Actor: "tester", RequestID: "state", Revision: 1})
 		requireDirectorySQL(t, err)
-		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Token: "q", Scope: "demo", Queries: true}}, nil, nil, nil)}
+		h := datasetHTTP{d.Routes(store, nil, []transport.Client{{Name: "q", Scope: "demo", Queries: true}}, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/analysis/first"
 		for i, available := range []bool{true, false, false, false, false, false} {
 			out := h.call(t, "q", "POST", path, map[string]any{"object_id": "G", "start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20}, 200)

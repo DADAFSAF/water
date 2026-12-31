@@ -39,7 +39,7 @@ func main() {
 		fmt.Println(usage)
 		return
 	}
-	err := execute(os.Args[1:], os.Getenv("WATER_BASE_URL"), os.Getenv("WATER_TOKEN"), os.Stdin, os.Stdout, os.Stderr)
+	err := execute(os.Args[1:], os.Getenv("WATER_BASE_URL"), os.Stdin, os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -58,14 +58,14 @@ func endpoint(base string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func execute(args []string, base, token string, in io.Reader, out, diagnostic io.Writer) error {
+func execute(args []string, base string, in io.Reader, out, diagnostic io.Writer) error {
 	if len(args) > 0 && args[0] == "diagnose" {
-		return diagnose(args[1:], base, token, in, out, diagnostic)
+		return diagnose(args[1:], base, in, out, diagnostic)
 	}
-	return executeOperation(args, base, token, in, out, diagnostic)
+	return executeOperation(args, base, in, out, diagnostic)
 }
 
-func executeOperation(args []string, base, token string, in io.Reader, out, diagnostic io.Writer) error {
+func executeOperation(args []string, base string, in io.Reader, out, diagnostic io.Writer) error {
 	key, args, err := taskKey(args)
 	if err != nil {
 		return err
@@ -81,12 +81,6 @@ func executeOperation(args []string, base, token string, in io.Reader, out, diag
 	req, err := request(base, op, path)
 	if err != nil {
 		return err
-	}
-	if path != "/openapi.json" {
-		if token == "" {
-			return errors.New("missing WATER_TOKEN")
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("Accept", "application/json")
 	if key != "" {

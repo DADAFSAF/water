@@ -36,7 +36,7 @@ func TestRunStartRejectsUnusableReceipt(t *testing.T) {
 			}))
 			defer server.Close()
 			var out bytes.Buffer
-			err := execute([]string{"run", "start", "stable-key"}, server.URL, "fixture", strings.NewReader("{}"), &out, io.Discard)
+			err := execute([]string{"run", "start", "stable-key"}, server.URL, strings.NewReader("{}"), &out, io.Discard)
 			if err == nil || out.Len() != 0 || calls.Load() != 1 {
 				t.Fatalf("error %v, stdout %q, calls %d", err, out.String(), calls.Load())
 			}
@@ -93,7 +93,7 @@ func TestRunReadVerifiesReceiptBeforeOutput(t *testing.T) {
 			}))
 			defer server.Close()
 			var out bytes.Buffer
-			err := execute([]string{"run", tc.action, "r1"}, server.URL, "token", nil, &out, io.Discard)
+			err := execute([]string{"run", tc.action, "r1"}, server.URL, nil, &out, io.Discard)
 			if (err == nil) != tc.valid || (tc.valid && out.String() != tc.body) || (!tc.valid && out.Len() != 0) {
 				t.Fatalf("error=%v output=%s", err, out.String())
 			}

@@ -19,7 +19,7 @@ func TestEvolutionProvenance(t *testing.T) {
 	const later = `{"id":"a","revision":3,"available_at_us":41,"retracted":true}`
 	replay := func(header, rows string) task.Provenance {
 		t.Helper()
-		body := runEvolution(t, header+rows+"]}", strings.Repeat("x", 32), 200)
+		body := runEvolution(t, header+rows+"]}", "task", 200)
 		var r task.Result
 		if json.Unmarshal([]byte(body), &r) != nil || r.Provenance == nil {
 			t.Fatal(body)

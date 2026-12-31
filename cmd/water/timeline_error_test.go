@@ -15,11 +15,11 @@ func TestTimelineCLIDiagnostic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(transport.Handler(nil, nil, "fixed", "secret"))
+	server := httptest.NewServer(transport.Handler(nil, nil, "fixed"))
 	defer server.Close()
 	body := strings.Replace(string(raw), `"state":"B"`, `"state":"private-state"`, 1)
 	var out, diagnostic bytes.Buffer
-	err = execute([]string{"query", "--mode", "timeline"}, server.URL, "secret", strings.NewReader(body), &out, &diagnostic)
+	err = execute([]string{"query", "--mode", "timeline"}, server.URL, strings.NewReader(body), &out, &diagnostic)
 	msg := diagnostic.String()
 	if err == nil || out.Len() != 0 || strings.Contains(msg, "private-state") ||
 		!strings.Contains(msg, "HTTP 422 request_id=") || !strings.Contains(msg, "timeline_state_unknown") ||

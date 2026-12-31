@@ -104,11 +104,10 @@ func TestPublishedElapsedDeclarationErrors(t *testing.T) {
 
 func requestPublishedElapsed(t *testing.T, d Directory, kind string) (*httptest.ResponseRecorder, time.Duration) {
 	t.Helper()
-	const token = "test-elapsed-authorization-token-01"
-	handler := d.Routes(nil, nil, []Client{{Name: "reader", Scope: "P", Token: token, Queries: true}}, nil, nil, nil)
+	handler := d.Routes(nil, nil, []Client{{Name: "reader", Scope: "P", Queries: true}}, nil, nil, nil)
 	r := httptest.NewRequest(http.MethodPost, "/v1/projects/P/"+kind+"/"+declarationID+"/elapsed",
 		strings.NewReader(`{"object_id":"order","start_us":0,"end_us":10,"as_of_us":20}`))
-	r.Header.Set("Authorization", "Bearer "+token)
+
 	r.Header.Set("Accept", "application/json")
 	out := httptest.NewRecorder()
 	start := time.Now()

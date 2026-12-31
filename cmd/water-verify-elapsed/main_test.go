@@ -30,7 +30,6 @@ const publishedResult = `{"publication_id":"` + publication + `","object_id":"x"
  "page":{"object_id":"x","existence":"present","coverage":{"complete":true},"items":[` + selectedRow + `]}}}`
 
 func TestVerifyPublishedSource(t *testing.T) {
-	t.Setenv("WATER_TOKEN", strings.Repeat("q", 32))
 	file := filepath.Join(t.TempDir(), "expected.json")
 	if err := os.WriteFile(file, []byte(pinnedCase), 0600); err != nil {
 		t.Fatal(err)
@@ -74,7 +73,6 @@ func TestVerifyPublishedSource(t *testing.T) {
 }
 
 func TestSourceManifestRejectedBeforeRead(t *testing.T) {
-	t.Setenv("WATER_TOKEN", strings.Repeat("q", 32))
 	file := filepath.Join(t.TempDir(), "expected.json")
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +97,6 @@ func TestSourceManifestRejectedBeforeRead(t *testing.T) {
 }
 
 func TestReplayPublishedEvidence(t *testing.T) {
-	t.Setenv("WATER_TOKEN", strings.Repeat("q", 32))
 	file := filepath.Join(t.TempDir(), "expected.json")
 	if err := os.WriteFile(file, []byte(pinnedCase), 0600); err != nil {
 		t.Fatal(err)

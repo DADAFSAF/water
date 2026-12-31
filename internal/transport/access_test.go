@@ -11,36 +11,33 @@ import (
 )
 
 func TestClientConfig(t *testing.T) {
-	token := strings.Repeat("x", 32)
-	entry := `{"name":"worker","scope":"fixed","token":"` + token + `","timeline":true}`
-	for _, raw := range []string{"[]", "null", "[" + entry + "," + entry + "]", "[" + entry + "]{}", "[{}]"} {
-		if _, err := Clients(raw, "", ""); err == nil {
-			t.Fatal("accepted invalid config")
+	for _, raw := range []string{"[]", "null", "{}", `{"name":"x","queries":true}`, `{"queries":null}`, `{"queries":true,"Queries":false}`} {
+		if _, err := Clients(raw, "fixed"); err == nil {
+			t.Fatal("accepted invalid permissions", raw)
 		}
 	}
-	if _, err := Clients("["+entry+"]", "fixed", token); err == nil {
-		t.Fatal("mixed modes")
+	if _, err := Clients("", " "); err == nil {
+		t.Fatal("accepted empty scope")
 	}
-	if _, err := Clients("", "fixed", token); err != nil {
-		t.Fatal(err)
+	clients, err := Clients("", "fixed")
+	if err != nil || len(clients) != 1 || clients[0] != (Client{Name: "default", Scope: "fixed", Queries: true, Timeline: true}) {
+		t.Fatal(clients, err)
 	}
 }
 
 func TestAccess(t *testing.T) {
-	token := strings.Repeat("x", 32)
-	clients, err := Clients(`[{"name":"worker","scope":"fixed","token":"`+token+`","timeline":true}]`, "", "")
+	clients, err := Clients(`{"timeline":true}`, "fixed")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := Routes(missing{t}, nil, clients)
 	for _, tc := range []struct {
-		path, token string
-		status      int
-	}{
-		{"queries", token, 403}, {"timeline", "bad", 401}, {"timeline", token, 404},
-	} {
+		path   string
+		status int
+	}{{"queries", 403}, {"timeline", 404}} {
 		r := httptest.NewRequest("POST", "/v1/"+tc.path, strings.NewReader(`{"publication":"00000000-0000-0000-0000-000000000001"}`))
-		r.Header.Set("Authorization", "Bearer "+tc.token)
+		r.Header.Set("X-Water-Scope", "other")
+		r.Header.Set("X-Water-Client", "admin")
 		r.Header.Set("Accept", "application/json")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

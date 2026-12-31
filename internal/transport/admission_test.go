@@ -35,11 +35,11 @@ func TestEvolutionAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	synctest.Test(t, func(t *testing.T) {
-		token := strings.Repeat("a", 32)
-		h := RunRoutes(missing{t}, nil, []Client{{Name: "owner", Scope: "demo", Token: token, Evolution: true}}, yi.ApplyContext, nil, nil)
+		clientName := "owner"
+		h := RunRoutes(missing{t}, nil, []Client{{Name: "owner", Scope: "demo", Evolution: true}}, yi.ApplyContext, nil, nil)
 		post := func(ctx context.Context, data io.Reader, auth string) int {
 			req := httptest.NewRequestWithContext(ctx, "POST", "/v1/tasks/evolution", data)
-			req.Header.Set("Authorization", "Bearer "+auth)
+			req = WithClient(req, auth)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			return w.Code
@@ -51,16 +51,16 @@ func TestEvolutionAdmission(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		for range 63 {
-			go func() { done <- post(t.Context(), slow, token) }()
+			go func() { done <- post(t.Context(), slow, clientName) }()
 		}
 		synctest.Wait()
 		canceled := make(chan struct{})
-		go func() { defer close(canceled); post(ctx, slow, token) }()
+		go func() { defer close(canceled); post(ctx, slow, clientName) }()
 		synctest.Wait()
 		start := time.Now()
-		if post(t.Context(), slow, "invalid") != http.StatusUnauthorized ||
-			post(t.Context(), slow, token) != http.StatusTooManyRequests || !time.Now().Equal(start) {
-			t.Error("full gate must authenticate first and reject overflow immediately")
+		if post(t.Context(), slow, "invalid") != http.StatusForbidden ||
+			post(t.Context(), slow, clientName) != http.StatusTooManyRequests || !time.Now().Equal(start) {
+			t.Error("full gate must check permissions first and reject overflow immediately")
 		}
 		cancel()
 		synctest.Wait()
@@ -69,7 +69,7 @@ func TestEvolutionAdmission(t *testing.T) {
 		default:
 			t.Error("canceled request still waiting")
 		}
-		if post(t.Context(), slow, token) != http.StatusTooManyRequests || time.Since(start) != 2*time.Second {
+		if post(t.Context(), slow, clientName) != http.StatusTooManyRequests || time.Since(start) != 2*time.Second {
 			t.Error("replacement did not acquire the freed waiting slot and time out")
 		}
 		synctest.Wait()
@@ -87,7 +87,7 @@ func TestEvolutionAdmission(t *testing.T) {
 				t.Error("expected invalid empty body")
 			}
 		}
-		if code := post(t.Context(), bytes.NewReader(body), token); code != http.StatusOK {
+		if code := post(t.Context(), bytes.NewReader(body), clientName); code != http.StatusOK {
 			t.Errorf("valid request after release: %d", code)
 		}
 	})
@@ -100,9 +100,9 @@ func TestEvolutionClientIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	clients := []Client{
-		{Name: "slow", Scope: "demo", Token: strings.Repeat("a", 32), Evolution: true},
-		{Name: "fast", Scope: "demo", Token: strings.Repeat("b", 32), Evolution: true},
-		{Name: "reader", Scope: "demo", Token: strings.Repeat("c", 32), Queries: true},
+		{Name: "slow", Scope: "demo", Evolution: true},
+		{Name: "fast", Scope: "demo", Evolution: true},
+		{Name: "reader", Scope: "demo", Queries: true},
 	}
 	synctest.Test(t, func(t *testing.T) {
 		runs, err := task.NewRunner(task.Limits{Workers: 2, Clients: 2, Entries: 8, Pending: 4, PayloadBytes: 1 << 16, Retention: time.Minute}, RunAccess(nil, clients, nil), yi.ApplyContext)
@@ -113,7 +113,7 @@ func TestEvolutionClientIsolation(t *testing.T) {
 		h := RunRoutes(missing{t}, nil, clients, yi.ApplyContext, nil, runs)
 		post := func(client Client, data io.Reader, key string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/tasks/evolution", data)
-			req.Header.Set("Authorization", "Bearer "+client.Token)
+			req = WithClient(req, client.Name)
 			if key != "" {
 				req.Header.Set("Prefer", "respond-async")
 				req.Header.Set("Idempotency-Key", key)
@@ -165,7 +165,7 @@ func TestEvolutionGlobalIntake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var clients []Client
 		for _, name := range []string{"a", "b", "c", "d", "e"} {
-			clients = append(clients, Client{Name: name, Scope: "demo", Token: strings.Repeat(name, 32), Evolution: true})
+			clients = append(clients, Client{Name: name, Scope: "demo", Evolution: true})
 		}
 		h := RunRoutes(missing{t}, nil, clients, yi.ApplyContext, nil, nil)
 		var reads atomic.Int32
@@ -174,7 +174,7 @@ func TestEvolutionGlobalIntake(t *testing.T) {
 		for _, c := range clients {
 			go func() {
 				req := httptest.NewRequest("POST", "/v1/tasks/evolution", blockedBody{&reads, release})
-				req.Header.Set("Authorization", "Bearer "+c.Token)
+				req = WithClient(req, c.Name)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, req)
 				done <- w.Code

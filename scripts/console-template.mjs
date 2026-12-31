@@ -27,19 +27,7 @@ async function verifyGateway(project, input, evidence) {
   try {
     const host = "127.0.0.1:" + server.address().port;
     const origin = "https://" + host;
-    handle = waterGateway(
-      origin,
-      Number(process.env.WATER_LOCAL_PORT),
-      new Map([
-        [
-          project,
-          {
-            query: process.env.WATER_LOCAL_TOKEN,
-            directory: process.env.WATER_LOCAL_DIRECTORY_TOKEN,
-          },
-        ],
-      ]),
-    );
+    handle = waterGateway(origin, {port:Number(process.env.WATER_LOCAL_PORT),project});
     const base =
       origin +
       "/water/v1/projects/" +

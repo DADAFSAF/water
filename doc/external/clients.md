@@ -4,37 +4,65 @@
 
 ## 接入流程
 
-1. Water 管理员决定调用方可用的操作与发布范围。每个后端使用独立随机令牌。
-2. 调用方在自己的环境中配置 WATER_BASE_URL 和 WATER_TOKEN。地址示例为 http://127.0.0.1:8096，跨机器通过 HTTPS 代理访问。禁止在浏览器或代码仓库中分发服务令牌。
+1. 由服务管理员固定发布范围和操作权限。本机进程共享权限。
+2. 调用方配置 WATER_BASE_URL，例如 http://127.0.0.1:8096。跨机器访问经完成调用方鉴权的 HTTPS 网关。
 3. 访问 GET /docs 查看本机内置 Swagger UI，试调已关闭。GET /openapi.json 返回此次构建的契约。两个入口均免鉴权，必要时在网关限制可访问范围。不要在页面输入密钥。
 4. 下载并固定契约版本。由消费方选择生成器，生成代码保留在消费方。升级时用接入指南中的样例验证字段大小写、时间和空值。
-5. 调用时携带 Authorization Bearer 令牌。按 HTTP 状态判断成败。内联查询使用调用方提交的观测。发布查询按服务端登记的绑定读取数据。
+5. 按 HTTP 状态判断成败。内联查询使用调用方提交的观测。发布查询按服务端登记的绑定读取数据。
 
 ### 项目定位失败
 
-配置 `WATER_INFRA_URL` 后，凭据范围先于项目登记检查。目录列表、单条目录记录、耗时发布列表、耗时与 PG 模板试算，以及按定义或发布读取业务数据时，每次有效请求核对一次项目登记。项目不存在返回 404（`project not found`），登记服务异常或身份不符返回 503（`project lookup unavailable`）。两者都停止读取，不切换项目或来源。未配置 Infra 的独立读取保留原凭据范围和绑定校验，无法感知 Infra 撤销。
+配置 `WATER_INFRA_URL` 后，凭据范围先于项目登记检查。目录列表、单条目录记录、耗时发布列表、耗时与 PG 模板试算，以及按定义或发布读取业务数据时，每次有效请求核对一次项目登记。项目不存在返回 404（`project not found`），登记服务异常或身份不符返回 503（`project lookup unavailable`）。两者都停止读取，不切换项目或来源。未配置 Infra 的独立读取保留原项目范围和绑定校验，无法感知 Infra 撤销。
 
 CLI 失败时退出码为 1，诊断写入标准错误，标准输出为空。工作台耗时查询清除旧结果，分别提示项目未登记或暂时无法核对登记。
 
+## CASE-WATER-0001 Water 入站令牌与项目范围耦合
+
+**排查顺序**　先问请求有没有到达 Water。若 Infra 在依赖排序后就返回 dependency_go_module_unapproved，连进程都未发布，查 Yi 消费授权（CASE-INFRA-0225）。若旧版控制端在启动前报告凭据缺项，核对运行版本及准入规则（CASE-INFRA-0236）。只有请求到达监听端口后，才检查应用对调用方的处理。这里是代码路径对照，没有采集生产请求日志。
+
+**如何区分身份与范围**　固定同一实例、同一种只读操作和同一份数据，先从回环地址访问获准项目且不传旧令牌，再只改变项目路径。前者通过、后者拒绝，说明当前接口允许本机访问且范围约束仍在。若两者均通过，先检查请求是否实际走了同一条受限路由，再核对 WATER_SCOPE 和来源绑定。仅看到 /readyz 返回 200 无法判断业务请求是否隔离。
+
+**重放验证的边界**　对演化任务还要比较原操作键和任务归属。即使查询可用，也要确认重试不会创建第二个任务，其他范围无法读取或取消原任务。单实例多项目见 [验收记录](../TODO.md#单个-water-实例支持多个项目)，不能依赖调用方自行填写项目头实现隔离。
+
+原先只配置数据库和项目范围时，服务与部署预检都会要求额外的客户端凭据。现由本机实例固定身份和权限，保留项目范围校验。迁移时先核对原调用方的权限和历史来源绑定，移除旧的入站凭据配置，避免将不同调用方的写权限合并到同一个端口。
+
+验收覆盖无令牌查询、禁止越权、拒绝非回环监听和演化任务重放，分别见 `TestAccess`、`TestWaterLocalAccess` 和 `scripts/test-evolution-replay.ps1`。部署预检见 Infra 的 `TestEnvironmentAdmission`。
+
 ## Water 服务端配置
 
-WATER_DSN 仍必填。认证配置选择一种，修改后重启。
+Water 自行读取内置 application.yml。站点 YAML 可通过 WATER_CONFIG 的绝对路径指定，环境变量优先。WATER_DSN 通过受保护的站点配置或运行环境提供。来源清单字段沿用 JSON 字符串。Infra 提供项目登记 HTTP 接口，不维护 Water 的权限或来源配置。
 
-- 兼容模式使用 WATER_TOKEN 和 WATER_SCOPE，允许两种查询。
-- 多调用方模式只设置 WATER_CLIENTS，值为下列 JSON 数组。数组中每个 token 都要替换为独立的随机密钥，至少 32 字节，不含空白。通过受保护的配置注入。不要同时配置旧变量。
+### 单项目回环入口
 
-```json
-[
-  {"name":"console-backend","scope":"lab","token":"<secret-A>","queries":true,"timeline":true},
-  {"name":"observer","scope":"lab","token":"<secret-B>","queries":true,"timeline":false}
-]
+配置 WATER_SCOPE，决定项目路径与发布读取范围，不能由请求覆盖。服务只绑定回环 IP，同一实例的请求共享身份 default、任务记录和配额。旧多客户端部署应按独立身份拆分实例，网关负责认证、路由和访问控制。
+
+### 多项目私有入口
+
+在 Linux 上移除 scope 和 WATER_SCOPE，设置以下站点配置。infra_url 替换为实际 Infra 地址，数据库配置单独提供。
+
+```yaml
+gateway_socket: /run/water/gateway.sock
+infra_url: http://127.0.0.1:8080
+permissions: '{"queries":true,"timeline":true}'
 ```
 
-name 是唯一的服务标识。queries 授权 POST /v1/queries 和 POST /v1/queries/member-sum，timeline 授权 POST /v1/timeline。evolution 授权 POST /v1/tasks/evolution，仅支持 WATER_CLIENTS 显式开启。未配置的权限默认关闭，至少启用一项。scope 限制发布 UUID 的目录读取，不证明内联定义或调用方提供的数据属于该范围。令牌与名称均不可重复。失效令牌返回 401，有效令牌越权返回 403。
+1. 由服务管理器准备同一服务账号拥有的 0700 目录。仅 Water 与受信的会话网关使用该账号。WATER_GATEWAY_SOCKET 与 WATER_SCOPE 互斥。回环 TCP 只供 GET /readyz 探活。异常停机遗留套接字时，先查明所属进程，确认无监听后再清理。
+2. Console 服务端挂载 waterGateway，使用 socketPath。每次从已认证会话取调用方、当前获准项目和操作。丢弃浏览器的身份头和 Cookie，发往私有入口的示例为 X-Water-Project: mall、X-Water-Principal: alice、X-Water-Operations: query。操作从 query、timeline、directory、evolution 中选，以逗号分隔，受 Water 权限上限和网关路由白名单共同限制。无项目路径也必须提供项目。静态站点自身不能证明会话身份。
+3. Water 核对路径和授权，按请求读取 Infra 登记。新项目可复用已配置的来源，新增物理来源清单仍需重载启动配置。任务按调用方与项目隔离，排队后派发时重新确认登记。历史来源只允许配置中的身份和项目。
+4. 切换前留存原范围、授权、绑定和必要的结果，停止接单并等任务结束。复用原数据库，按项目核对发布和来源。回退时移除 gateway_socket 及对应环境变量，恢复原 scope 和单项目网关后重启，复查其他项目被拒绝。内存任务不会随重启迁移。
+
+### 操作权限
+
+可选的 WATER_PERMISSIONS 为 JSON 对象。省略时开启 queries 和 timeline。显式配置时只开启列出的 true 项，至少开启一项。例如只允许查询时填写 `{"queries":true}`。
+
+- queries 允许查询。
+- timeline 允许时间线。
+- directory 允许目录操作，包括修改和发布，仅对受信任的管理入口开放。
+- evolution 允许提交、读取和取消演化任务。单项目模式外部历史来源的 client 必须为 default，scope 必须与 WATER_SCOPE 一致。
 
 ## Water CLI
 
-在 Water 根目录执行 `go run ./cmd/water --help` 查看命令。CLI 从内嵌 OpenAPI 解析操作、HTTP 方法和路径。设好 `WATER_BASE_URL` 和 `WATER_TOKEN`，仅下载契约时可省略令牌。CLI 允许 HTTPS 和回环 HTTP，禁止重定向。CLI 的 HTTP 等待上限为 70 秒。普通业务查询共享 50 秒执行预算，waterd 写响应上限 65 秒。本地工作台代理的上游等待上限为 70 秒。生产代理另行配置。异步演化受理后按任务时限执行，关闭提交或轮询连接不会自动取消任务。
+在 Water 根目录执行 `go run ./cmd/water --help` 查看命令。CLI 从内嵌 OpenAPI 解析操作、HTTP 方法和路径。设好 `WATER_BASE_URL`。CLI 允许 HTTPS 和回环 HTTP，禁止重定向。CLI 的 HTTP 等待上限为 70 秒。普通业务查询共享 50 秒执行预算，waterd 写响应上限 65 秒。本地工作台代理的上游等待上限为 70 秒。生产代理另行配置。异步演化受理后按任务时限执行，关闭提交或轮询连接不会自动取消任务。
 
 ```powershell
 $env:WATER_BASE_URL = 'http://127.0.0.1:8096'
@@ -169,7 +197,7 @@ $eventQuery | ConvertTo-Json -Compress | go run ./cmd/water query --mode publish
 
 ### OpenAPI 接口批量登记
 
-使用具备目录操作能力的令牌。先在工作台选择 Infra 项目并创建模块，确认模块编号和有效时间。下面以项目 demo、模块 12、从 Unix 微秒 0 起生效为例。有限期模块须在开始时间后追加结束时间，区间左闭右开。
+使用开启目录操作的实例。先在工作台选择 Infra 项目并创建模块，确认模块编号和有效时间。下面以项目 demo、模块 12、从 Unix 微秒 0 起生效为例。有限期模块须在开始时间后追加结束时间，区间左闭右开。
 
 ```powershell
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -245,7 +273,7 @@ OpenAPI 1.9.0 新增可选的错误详情 `drift` 和统计明细 `outcome_raw`�
 
 ## 命令行排查发布与观测
 
-设置 `WATER_BASE_URL` 和授权的 `WATER_TOKEN`。以下为 PowerShell 示例，文件内容与同一数据集的 `query --mode observations` 请求体一致。
+设置 `WATER_BASE_URL`。以下为 PowerShell 示例，文件内容与同一数据集的 `query --mode observations` 请求体一致。
 
 ```powershell
 water model history PROJECT DEFINITION --request-id REQUEST_ID
@@ -270,13 +298,12 @@ Python 生成客户端和模型，调用项目需安装 httpx、attrs 和 python
 import json
 import os
 from pathlib import Path
-from water_client import AuthenticatedClient
+from water_client import Client
 from water_client.api.default import query_observations
 from water_client.models import ObservationRequest
 
 body = ObservationRequest.from_dict(json.loads(Path("facts-request.json").read_text("utf-8")))
-with AuthenticatedClient(base_url=os.environ["WATER_BASE_URL"],
-                         token=os.environ["WATER_TOKEN"],
+with Client(base_url=os.environ["WATER_BASE_URL"],
                          headers={"Accept": "application/json"}) as client:
     response = query_observations.sync_detailed(client=client, body=body)
     request_id = response.headers.get("X-Request-ID", "unknown")
@@ -294,12 +321,11 @@ TypeScript 命令只生成类型。以下函数在服务端调用，base 为不�
 import type { components } from "./water";
 type Models = components["schemas"];
 
-export async function observe(base: string, token: string, body: Models["ObservationRequest"])
+export async function observe(base: string, body: Models["ObservationRequest"])
   : Promise<Models["ObservationResponse"]> {
   const result = await fetch(base + "/v1/queries", {
     method: "POST", signal: AbortSignal.timeout(5000),
-    headers: { Authorization: "Bearer " + token,
-               "Content-Type": "application/json", Accept: "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body)
   });
   const requestId = result.headers.get("X-Request-ID") ?? "unknown";

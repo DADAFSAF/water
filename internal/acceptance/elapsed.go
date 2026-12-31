@@ -136,19 +136,19 @@ func (s ExpectedSide) valid(q ElapsedQuery) bool {
 type ElapsedVerifier struct {
 	endpoint    string
 	publication string
-	token       string
-	client      http.Client
+
+	client http.Client
 }
 
-// NewElapsedVerifier uses only operator-provided addresses and credentials.
-func NewElapsedVerifier(base, project, publication, token string) (*ElapsedVerifier, error) {
+// NewElapsedVerifier uses only operator-provided addresses.
+func NewElapsedVerifier(base, project, publication string) (*ElapsedVerifier, error) {
 	u, err := url.Parse(base)
 	if err != nil || !validAcceptanceURL(u) || !projectID.MatchString(project) ||
-		!publicationID.MatchString(publication) || len(token) < 32 || strings.ContainsAny(token, " \r\n\t") {
-		return nil, errors.New("invalid Water address, project, publication ID or query credential")
+		!publicationID.MatchString(publication) {
+		return nil, errors.New("invalid Water address, project or publication ID")
 	}
 	endpoint := strings.TrimRight(u.String(), "/") + "/v1/projects/" + url.PathEscape(project) + "/publications/" + publication + "/elapsed"
-	return &ElapsedVerifier{endpoint: endpoint, publication: publication, token: token, client: http.Client{
+	return &ElapsedVerifier{endpoint: endpoint, publication: publication, client: http.Client{
 		Timeout: budget.Client, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
@@ -180,7 +180,7 @@ func (v *ElapsedVerifier) read(ctx context.Context, q ElapsedQuery) (elapsedResp
 	if err != nil {
 		return result, errors.New("could not create Water request")
 	}
-	req.Header.Set("Authorization", "Bearer "+v.token)
+
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	resp, err := v.client.Do(req)

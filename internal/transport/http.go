@@ -39,8 +39,8 @@ type query struct {
 }
 
 // Handler restricts publication reads to a server-configured scope.
-func Handler(store reader, ready func(context.Context) error, scope, token string) http.Handler {
-	return Routes(store, ready, []Client{{Name: "default", Token: token, Scope: scope, Queries: true, Timeline: true}})
+func Handler(store reader, ready func(context.Context) error, scope string) http.Handler {
+	return Routes(store, ready, []Client{{Name: "default", Scope: scope, Queries: true, Timeline: true}})
 }
 
 // Routes serves the API for clients validated at startup.
@@ -70,7 +70,7 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fail(w, r, "invalid source registry", 503) })
 		}
 	}
-	keys := credentials(clients)
+	keys := grants(clients)
 	mux := http.NewServeMux()
 	documentation(mux)
 	directory.register(mux, keys)

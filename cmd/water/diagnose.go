@@ -26,18 +26,18 @@ type sourceDecision struct {
 }
 
 type diagnosticSession struct {
-	base, token string
-	diagnostic  io.Writer
+	base       string
+	diagnostic io.Writer
 }
 
-func diagnose(args []string, base, token string, in io.Reader, out, diagnostic io.Writer) error {
-	if len(args) != 3 || token == "" {
-		return errors.New("require WATER_TOKEN and diagnose PROJECT PUBLICATION DATASET")
+func diagnose(args []string, base string, in io.Reader, out, diagnostic io.Writer) error {
+	if len(args) != 3 {
+		return errors.New("require diagnose PROJECT PUBLICATION DATASET")
 	}
 	if err := probeCatalog(base, diagnostic); err != nil {
 		return err
 	}
-	session := diagnosticSession{base, token, diagnostic}
+	session := diagnosticSession{base, diagnostic}
 	bound, err := session.probeBinding(args)
 	if err != nil {
 		return err
@@ -48,7 +48,7 @@ func diagnose(args []string, base, token string, in io.Reader, out, diagnostic i
 // Expose only the HTTP status and request ID, never source data or error bodies.
 func (s diagnosticSession) read(cmd []string, in io.Reader, out io.Writer) error {
 	var details bytes.Buffer
-	err := executeOperation(cmd, s.base, s.token, in, out, &details)
+	err := executeOperation(cmd, s.base, in, out, &details)
 	line, _, _ := strings.Cut(details.String(), "\n")
 	if line != "" {
 		_, _ = fmt.Fprintln(s.diagnostic, line)

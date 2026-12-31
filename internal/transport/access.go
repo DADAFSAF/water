@@ -2,9 +2,7 @@ package transport
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-
 	"errors"
 	"net/http"
 	"strings"
@@ -12,10 +10,9 @@ import (
 	"github.com/DADAFSAF/water/internal/jsoncheck"
 )
 
-// Client binds a service credential to a publication scope and allowed operations.
+// Client binds a service identity to a publication scope and allowed operations.
 type Client struct {
 	Name      string
-	Token     string
 	Scope     string
 	Queries   bool
 	Timeline  bool
@@ -23,53 +20,62 @@ type Client struct {
 	Directory bool
 }
 
-// Clients accepts either one legacy credential or an explicit JSON array.
-func Clients(raw, scope, token string) ([]Client, error) {
-	if raw == "" {
-		return validate([]Client{{Name: "default", Token: token, Scope: scope, Queries: true, Timeline: true}})
+// Clients binds one local service identity to the configured publication scope.
+func Clients(raw, scope string) ([]Client, error) {
+	if strings.TrimSpace(scope) == "" || scope != strings.TrimSpace(scope) {
+		return nil, errors.New("require WATER_SCOPE")
 	}
-	var clients []Client
-	if scope != "" || token != "" || !jsoncheck.Decode([]byte(raw), &clients, jsoncheck.NonNull) || len(clients) == 0 {
-		return nil, errors.New("invalid WATER_CLIENTS or mixed credential modes")
-	}
-	return validate(clients)
-}
-func validate(clients []Client) ([]Client, error) {
-	names, tokens := map[string]bool{}, map[string]bool{}
-	for _, c := range clients {
-		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Scope) == "" || (!c.Queries && !c.Timeline && !c.Evolution && !c.Directory) {
-			return nil, errors.New("missing client name, scope or permission")
+	c := Client{Name: "default", Scope: scope, Queries: true, Timeline: true}
+	if raw != "" {
+		var permissions struct{ Queries, Timeline, Directory, Evolution bool }
+		if !jsoncheck.Decode([]byte(raw), &permissions, jsoncheck.NonNull) {
+			return nil, errors.New("invalid WATER_PERMISSIONS")
 		}
-		if len(c.Token) < 32 || strings.ContainsAny(c.Token, " \t\r\n") || names[c.Name] || tokens[c.Token] {
-			return nil, errors.New("invalid or duplicate client credential")
-		}
-		names[c.Name], tokens[c.Token] = true, true
+		c.Queries, c.Timeline, c.Directory, c.Evolution = permissions.Queries, permissions.Timeline, permissions.Directory, permissions.Evolution
 	}
-	return clients, nil
+	if !c.Queries && !c.Timeline && !c.Directory && !c.Evolution {
+		return nil, errors.New("empty WATER_PERMISSIONS")
+	}
+	return []Client{c}, nil
 }
 
-type access map[[32]byte]Client
+type access map[string]Client
+type clientKey struct{}
 
-func credentials(clients []Client) access {
-	keys := access{}
+// WithClient selects a grant for trusted in-process integrations only.
+// Never derive the name from an HTTP header or URL.
+func WithClient(r *http.Request, name string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), clientKey{}, name))
+}
+
+func grants(clients []Client) access {
+	m := make(access, len(clients))
 	for _, c := range clients {
-		if c.Token == "" {
-			continue
+		if _, ok := m[c.Name]; ok {
+			return nil
 		}
-		key := sha256.Sum256([]byte("Bearer " + c.Token))
-		c.Token = ""
-		keys[key] = c
+		m[c.Name] = c
 	}
-	return keys
+	return m
 }
 
 func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		c, ok := keys[sha256.Sum256([]byte(r.Header.Get("Authorization")))]
-		if !ok || len(r.Header.Values("Authorization")) != 1 {
-			fail(w, r, "unauthorized", http.StatusUnauthorized)
+		name, selected := r.Context().Value(clientKey{}).(string)
+		if !selected && len(keys) == 1 {
+			for id := range keys {
+				name = id
+			}
+		}
+		c, ok := keys[name]
+		if !ok || (!selected && len(keys) != 1) {
+			fail(w, r, "forbidden", http.StatusForbidden)
 			return
+		}
+		grant, dynamic := r.Context().Value(gatewayKey{}).(gatewayGrant)
+		if dynamic {
+			c = grant.client
 		}
 		allowed := (r.Pattern == "POST /v1/queries" || r.Pattern == memberSumPattern || r.Pattern == propertyPattern) && c.Queries || r.Pattern == "POST /v1/timeline" && c.Timeline ||
 			(r.Pattern == "POST /v1/tasks/evolution" || r.Pattern == "GET /v1/runs/{id}" || r.Pattern == "POST /v1/runs/{id}/cancel") && c.Evolution
@@ -88,6 +94,9 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if !allowed {
 			fail(w, r, "forbidden", http.StatusForbidden)
+			return
+		}
+		if dynamic && !grant.directory.requireProject(r.Context(), w, r, c.Scope) {
 			return
 		}
 		if r.Pattern == analysisPattern && c.Timeline {

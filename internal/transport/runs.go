@@ -14,13 +14,34 @@ import (
 
 // RunAccess is also called at dispatch and retrieval, after request authentication.
 func RunAccess(store reader, clients []Client, history *task.History) task.Authorize {
+	return runAccess(store, clients, history, nil)
+}
+
+// ProjectRunAccess checks registration again when queued work is dispatched.
+// Lookup and cancellation additionally require the original client and scope.
+func (d Directory) ProjectRunAccess(store reader, history *task.History) task.Authorize {
+	if d.ProjectExists == nil || d.ProjectLookup == nil {
+		return func(context.Context, task.Grant) error { return task.ErrUnavailable }
+	}
+	return runAccess(store, nil, history, d.projectIdentity)
+}
+
+func runAccess(store reader, clients []Client, history *task.History, exists func(context.Context, string) (bool, error)) task.Authorize {
 	type owner struct{ client, scope string }
 	allowed := make(map[owner]bool)
 	for _, c := range clients {
 		allowed[owner{c.Name, c.Scope}] = c.Evolution
 	}
 	return func(ctx context.Context, g task.Grant) error {
-		if !allowed[owner{g.Client, g.Scope}] {
+		if exists != nil {
+			ok, err := exists(ctx, g.Scope)
+			if err != nil {
+				return err
+			}
+			if !ok || g.Client == "" {
+				return task.ErrUnavailable
+			}
+		} else if !allowed[owner{g.Client, g.Scope}] {
 			return task.ErrUnavailable
 		}
 		if g.Publication != "" {

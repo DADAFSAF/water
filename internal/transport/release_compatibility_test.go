@@ -148,7 +148,7 @@ func TestReleaseProjectScope(t *testing.T) {
 	// A read-only setup with a detail lookup and no separate existence hook
 	// must use the same project gate as the full deployment.
 	r := httptest.NewRequest("POST", "/v1/projects/P/source-capabilities", strings.NewReader(`{"http":[{"dataset":"clock","service":"web","contract":"v1","path":"/items"}]}`))
-	r.Header.Set("Authorization", "Bearer "+strings.Repeat("c", 32))
+	r = WithClient(r, "editor")
 	r.Header.Set("Accept", "application/json")
 	w := httptest.NewRecorder()
 	previewRouter(d).ServeHTTP(w, r)

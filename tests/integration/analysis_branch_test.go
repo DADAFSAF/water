@@ -52,7 +52,7 @@ func TestPublishedBranchEvidence(t *testing.T) {
 			{ID: "fallback", Op: "distinct", When: &workflow.Condition{Ref: "history", Test: "missing"}},
 		}}
 		pub := publishFlow(t, store, spec)
-		clients := []transport.Client{{Token: "q", Scope: "demo", Queries: true, Timeline: true}, {Token: "limited", Scope: "demo", Queries: true}}
+		clients := []transport.Client{{Name: "q", Scope: "demo", Queries: true, Timeline: true}, {Name: "limited", Scope: "demo", Queries: true}}
 		h := datasetHTTP{d.Routes(store, nil, clients, nil, nil, nil)}
 		path := "/v1/projects/demo/publications/" + pub + "/analysis/population"
 		body := map[string]any{"object_id": "G", "start_us": 0, "end_us": 10, "at_us": 9, "as_of_us": 20}

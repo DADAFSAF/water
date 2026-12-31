@@ -209,7 +209,7 @@ func switchWhileReading(t *testing.T, s listingServer, gate *mallGate, sample ma
 	requireDirectorySQL(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.base+current, bytes.NewReader(reqBody))
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Content-Type", "application/json")
 	finished := make(chan mallResponse, 1)
 	gate.armed.Store(true)
@@ -281,7 +281,7 @@ func (s listingServer) mallCall(t *testing.T, path string, body map[string]any, 
 	requireDirectorySQL(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.base+path, bytes.NewReader(data))
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.client.Do(req)
@@ -311,7 +311,7 @@ func verifyMallAcceptance(t *testing.T, s listingServer, publication, fixture st
 	defer func() { _ = input.Close() }()
 	plan, err := acceptance.ReadElapsedPlan(input)
 	requireDirectorySQL(t, err)
-	verify, err := acceptance.NewElapsedVerifier(s.base, "demo", publication, s.token)
+	verify, err := acceptance.NewElapsedVerifier(s.base, "demo", publication)
 	requireDirectorySQL(t, err)
 	for _, c := range plan.Cases {
 		pinMallSide(t, s, publication, &c.Start, directory)

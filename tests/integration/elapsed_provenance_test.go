@@ -54,7 +54,7 @@ func pinMallSide(t *testing.T, s listingServer, pub string, side *acceptance.Exp
 	path := mallRoot + "/publications/" + pub + "/bindings/" + side.Dataset
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.base+path, nil)
 	requireDirectorySQL(t, err)
-	req.Header.Set("Authorization", "Bearer "+s.token)
+
 	resp, err := s.client.Do(req)
 	requireDirectorySQL(t, err)
 	defer closeListingResponse(t, resp.Body)

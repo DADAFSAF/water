@@ -38,7 +38,7 @@ func run(base, project, publication, manifest string, rounds int, pause time.Dur
 	if err != nil {
 		return err
 	}
-	verifier, err := acceptance.NewElapsedVerifier(base, project, publication, os.Getenv("WATER_TOKEN"))
+	verifier, err := acceptance.NewElapsedVerifier(base, project, publication)
 	if err != nil {
 		return err
 	}
