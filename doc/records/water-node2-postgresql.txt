@@ -1,0 +1,315 @@
+[root@node2 ~]# sudo -u postgres psql -p 5432 -d postgres
+psql (18.7 (Ubuntu 18.7-0ubuntu0.26.04.1))
+Type "help" for help.
+
+postgres=# \l
+                                                           List of databases
+   Name    |  Owner   | Encoding | Locale Provider |   Collate   |    Ctype    | Locale | ICU Rules |         Access privileges          
+-----------+----------+----------+-----------------+-------------+-------------+--------+-----------+------------------------------------
+ experiment | postgres | UTF8     | libc            | en_US.UTF-8 | en_US.UTF-8 |        |           | postgres=CTc/postgres             +
+           |          |          |                 |             |             |        |           | experiment_app=c/postgres
+ phase3a    | postgres | UTF8     | libc            | en_US.UTF-8 | en_US.UTF-8 |        |           | =T/postgres                       +
+           |          |          |                 |             |             |        |           | postgres=CTc/postgres             +
+           |          |          |                 |             |             |        |           | infra_console_migrator=Cc/postgres+
+           |          |          |                 |             |             |        |           | infra_console_api=c/postgres      +
+           |          |          |                 |             |             |        |           | infra_console_worker=c/postgres
+ postgres   | postgres | UTF8     | libc            | en_US.UTF-8 | en_US.UTF-8 |        |           | 
+ template0  | postgres | UTF8     | libc            | en_US.UTF-8 | en_US.UTF-8 |        |           | =c/postgres                       +
+           |          |          |                 |             |             |        |           | postgres=CTc/postgres
+ template1  | postgres | UTF8     | libc            | en_US.UTF-8 | en_US.UTF-8 |        |           | =c/postgres                       +
+           |          |          |                 |             |             |        |           | postgres=CTc/postgres
+(5 rows)
+
+postgres=# \du
+                                   List of roles
+      Role name        |                         Attributes                         
+-----------------------+------------------------------------------------------------
+ experiment_app         | 
+ infra_console_api      | 
+ infra_console_migrator | 
+ infra_console_worker   | 
+ nora                   | Superuser, Create role, Create DB, Bypass RLS
+ postgres               | Superuser, Create role, Create DB, Replication, Bypass RLS
+
+postgres=# SELECT datname FROM pg_database WHERE datname = 'water';
+ datname 
+---------
+(0 rows)
+
+postgres=# SELECT rolname FROM pg_roles WHERE rolname = 'water_app';
+ rolname 
+---------
+(0 rows)
+
+postgres=# SHOW listen_addresses;
+ listen_addresses 
+------------------
+ 192.168.1.102
+(1 row)
+
+postgres=# SHOW hba_file;
+             hba_file               
+-------------------------------------
+ /etc/postgresql/18/main/pg_hba.conf
+(1 row)
+
+postgres=# 
+postgres=# CREATE DATABASE water OWNER postgres ENCODING 'UTF8';
+CREATE DATABASE
+postgres=# CREATE ROLE water_app LOGIN;
+CREATE ROLE
+postgres=# \password water_app
+Enter new password for user "water_app": 
+Enter it again: 
+NOTICE:  empty string is not a valid password, clearing password
+postgres=# \password water_app
+Enter new password for user "water_app": 
+Enter it again: 
+postgres=# REVOKE ALL ON DATABASE water FROM PUBLIC;
+REVOKE
+postgres=# GRANT CONNECT ON DATABASE water TO water_app;
+GRANT
+postgres=# \c water
+You are now connected to database "water" as user "postgres".
+water=# GRANT USAGE ON SCHEMA public TO water_app;
+GRANT
+water=# \l water
+                                                  List of databases
+ Name  |  Owner   | Encoding | Locale Provider |   Collate   |    Ctype    | Locale | ICU Rules |   Access privileges   
+-------+----------+----------+-----------------+-------------+-------------+--------+-----------+-----------------------
+ water | postgres | UTF8     | libc            | en_US.UTF-8 | en_US.UTF-8 |        |           | postgres=CTc/postgres+
+       |          |          |                 |             |             |        |           | water_app=c/postgres
+(1 row)
+
+water=# \du water_app
+    List of roles
+ Role name | Attributes 
+-----------+------------
+ water_app | 
+
+water=# 
+water=# SELECT current_database();
+ current_database 
+------------------
+ water
+(1 row)
+
+water=# \dt
+Did not find any tables.
+water=# SELECT rolname, rolcanlogin
+FROM pg_roles
+WHERE rolname = 'water_app';
+  rolname  | rolcanlogin 
+-----------+-------------
+ water_app | t
+(1 row)
+
+water=# SELECT rolname, rolpassword IS NOT NULL AS password_set
+FROM pg_authid
+WHERE rolname = 'water_app';
+  rolname  | password_set 
+-----------+--------------
+ water_app | t
+(1 row)
+
+water=# SELECT line_number, type, database, user_name, address, auth_method, error
+FROM pg_hba_file_rules
+ORDER BY line_number;
+ line_number | type  |   database    |                user_name                 |    address    |  auth_method  | error 
+-------------+-------+---------------+------------------------------------------+---------------+---------------+-------
+           2 | host  | {all}         | {all}                                    | all           | scram-sha-256 | 
+         118 | local | {all}         | {postgres}                               |               | peer          | 
+         123 | local | {all}         | {all}                                    |               | peer          | 
+         126 | host  | {all}         | {all}                                    | 127.0.0.1     | scram-sha-256 | 
+         128 | host  | {all}         | {all}                                    | ::1           | scram-sha-256 | 
+         131 | local | {replication} | {all}                                    |               | peer          | 
+         132 | host  | {replication} | {all}                                    | 127.0.0.1     | scram-sha-256 | 
+         133 | host  | {replication} | {all}                                    | ::1           | scram-sha-256 | 
+         135 | host  | {phase3a}     | {infra_console_api,infra_console_worker} | 192.168.1.101 | scram-sha-256 | 
+(9 rows)
+
+water=# SHOW ssl;
+ ssl 
+-----
+ on
+(1 row)
+
+water=# 
+[root@node2 ~]# mkdir -p /tmp/water-sql
+[root@node2 ~]# ls -lh /tmp/water-sql/
+total 32K
+-rw-r--r-- 1 root root 5.6K Dec 31 22:54 README.md
+-rw-r--r-- 1 root root  300 Dec 31 22:54 bootstrap-water.sql
+-rw-r--r-- 1 root root 9.9K Dec 31 22:54 schema.sql
+-rw-r--r-- 1 root root 4.6K Dec 31 22:54 verify.sql
+[root@node2 ~]# sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1 -f /tmp/water-sql/schema.sql
+BEGIN
+SET
+ pg_advisory_xact_lock 
+-----------------------
+ 
+(1 row)
+
+CREATE TABLE
+DO
+COMMIT
+[root@node2 ~]# sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1 -f /tmp/water-sql/verify.sql
+DO
+ database_name |            name             |                              digest                              
+---------------+-----------------------------+------------------------------------------------------------------
+ water         | 001_definitions.sql         | 17ea06641c113524e8ba9fa57b70b9317901c17d9bd5bd7be2dc218ab9312e6e
+ water         | 002_definition_versions.sql | d15ad84b90cc836a6a0ba8f08b218ea9075fc4f9ef85d6d7fdd5714b52f6740c
+ water         | 003_bindings.sql            | 927104b3ebc905ed626a6a965507b573f509c443940758dade8da63d78fee044
+ water         | 004_publications.sql        | 052b0bc6d1c5c834563d5d63f2e1349c080821c4092f90f7e36789dc8559e2fd
+ water         | 005_runs.sql                | bab53547fe985b77e575a6a7fd67e3697913b4046eba85254cbf59170694d6dd
+ water         | 006_evidence_refs.sql       | fdb9e52928692d7638d68b210ff17904ec445b8850f0ccf860d9d85304ee6fd8
+ water         | 007_audit_events.sql        | 0e4ea5a6d2f772ca01237658123501bd690916e9b470b2b9e8b876890e79e437
+ water         | 008_modules.sql             | 19cd4999f90c2eafe25ee268d9cd8f3ec7b11afeaa96ab4e0bf48247c4945beb
+ water         | 009_endpoints.sql           | 817d1787e85d2ce07b0c2fcaa5c5a257e2135dea203a364f3763b18ee256b6a7
+ water         | 010_endpoint_type.sql       | abe98edb877999408404507fabd5aaa432176fe8b45f552fe027726718e02fc8
+(10 rows)
+
+[root@node2 ~]# sudo -u postgres psql -p 5432 -d water -c '\dt'
+                 List of tables
+ Schema |        Name         | Type  |  Owner   
+--------+---------------------+-------+----------
+ public | audit_events        | table | postgres
+ public | bindings            | table | postgres
+ public | definition_versions | table | postgres
+ public | definitions         | table | postgres
+ public | endpoints           | table | postgres
+ public | evidence_refs       | table | postgres
+ public | modules             | table | postgres
+ public | publications        | table | postgres
+ public | runs                | table | postgres
+ public | water_migrations    | table | postgres
+(10 rows)
+
+[root@node2 ~]# 
+[root@node2 ~]# 
+[root@node2 ~]# sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1
+psql (18.7 (Ubuntu 18.7-0ubuntu0.26.04.1))
+Type "help" for help.
+
+water=# BEGIN;
+BEGIN
+water=*# GRANT SELECT, INSERT ON public.definitions, public.definition_versions, public.bindings, public.publications TO water_app;
+GRANT
+water=*# GRANT UPDATE (draft, draft_rev, updated_at) ON public.definitions TO water_app;
+GRANT
+water=*# 
+water=*# 
+water=*# GRANT INSERT ON public.audit_events TO water_app;
+GRANT
+water=*# 
+water=*# 
+water=*# GRANT SELECT (request_id, target_kind, target_ref, actor_ref, action, outcome) ON public.audit_events TO water_app;
+GRANT
+water=*# 
+water=*# GRANT SELECT, INSERT ON public.modules, public.endpoints TO water_app;
+GRANT
+water=*# GRANT UPDATE (name, updated_at) ON public.modules, public.endpoints TO water_app;
+GRANT
+water=*# COMMIT;
+COMMIT
+water=# \dp public.*
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                            Access privileges
+ Schema |        Name         |   Type   |     Access privileges      |   Column privileges    | Policies 
+--------+---------------------+----------+----------------------------+------------------------+----------
+ public | audit_events        | table    | postgres=arwdDxtm/postgres+| actor_ref:            +| 
+        |                     |          | water_app=a/postgres       |   water_app=r/postgres+| 
+        |                     |          |                            | action:               +| 
+        |                     |          |                            |   water_app=r/postgres+| 
+        |                     |          |                            | target_kind:          +| 
+        |                     |          |                            |   water_app=r/postgres+| 
+        |                     |          |                            | target_ref:           +| 
+        |                     |          |                            |   water_app=r/postgres+| 
+        |                     |          |                            | request_id:           +| 
+        |                     |          |                            |   water_app=r/postgres+| 
+        |                     |          |                            | outcome:              +| 
+        |                     |          |                            |   water_app=r/postgres | 
+ public | bindings            | table    | postgres=arwdDxtm/postgres+|                        | 
+        |                     |          | water_app=ar/postgres      |                        | 
+ public | definition_versions | table    | postgres=arwdDxtm/postgres+|                        | 
+        |                     |          | water_app=ar/postgres      |                        | 
+ public | definitions         | table    | postgres=arwdDxtm/postgres+| draft:                +| 
+        |                     |          | water_app=ar/postgres      |   water_app=w/postgres+| 
+        |                     |          |                            | draft_rev:            +| 
+        |                     |          |                            |   water_app=w/postgres+| 
+        |                     |          |                            | updated_at:           +| 
+        |                     |          |                            |   water_app=w/postgres | 
+ public | endpoints           | table    | postgres=arwdDxtm/postgres+| name:                 +| 
+        |                     |          | water_app=ar/postgres      |   water_app=w/postgres+| 
+        |                     |          |                            | updated_at:           +| 
+        |                     |          |                            |   water_app=w/postgres | 
+ public | endpoints_id_seq    | sequence |                            |                        | 
+ public | evidence_refs       | table    |                            |                        | 
+ public | modules             | table    | postgres=arwdDxtm/postgres+| name:                 +| 
+        |                     |          | water_app=ar/postgres      |   water_app=w/postgres+| 
+        |                     |          |                            | updated_at:           +| 
+        |                     |          |                            |   water_app=w/postgres | 
+ public | modules_id_seq      | sequence |                            |                        | 
+ public | publications        | table    | postgres=arwdDxtm/postgres+|                        | 
+        |                     |          | water_app=ar/postgres      |                        | 
+ public | runs                | table    |                            |                        | 
+ public | water_migrations    | table    |                            |                        | 
+(12 rows)
+
+(END)
+[2]+  Stopped                    sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1
+[root@node2 ~]#
+[root@node2 experiment-sql]# 
+[root@node2 experiment-sql]# sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1
+psql (18.7 (Ubuntu 18.7-0ubuntu0.26.04.1))
+Type "help" for help.
+
+water=# \pset pager off
+Pager usage is off.
+water=# GRANT UPDATE (effective_to) ON public.publications TO water_app;
+GRANT
+water=# SELECT has_column_privilege('water_app', 'public.publications', 'effective_to', 'UPDATE');
+ has_column_privilege 
+----------------------
+ t
+(1 row)
+
+water=# \q
+[root@node2 experiment-sql]# 

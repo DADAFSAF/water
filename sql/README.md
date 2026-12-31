@@ -2,6 +2,91 @@
 
 此目录可单独复制到装有 PostgreSQL 客户端的机器。默认数据库名为 `water`，对象放在 `public`。以下命令从仓库根目录运行，示例使用本机 PostgreSQL 18。执行前确认主机和库名，使用有建库、建表权限的管理账号。应用运行账号另行授权。
 
+## node2 换机复现
+
+[现场终端原文，含建库前检查、密码重设、权限、导入及完整输出](../doc/records/water-node2-postgresql.txt)。原文保留第一次空密码提示，复现时只设置一次非空密码。原机的访问规则仅作记录，换机只放行实际应用来源。以下是操作清单，上传、退出和应用表授权命令不冒充现场回执。需要恢复业务数据时先看下方备份恢复流程，空库初始化只恢复结构。
+
+1. 在新数据库主机执行 `sudo -u postgres psql -p 5432 -d postgres`。先用 `\l` 和 `\du` 查重。仅在库和角色均不存在时执行以下整组命令。
+
+```sql
+CREATE DATABASE water OWNER postgres ENCODING 'UTF8';
+CREATE ROLE water_app LOGIN;
+\password water_app
+REVOKE ALL ON DATABASE water FROM PUBLIC;
+GRANT CONNECT ON DATABASE water TO water_app;
+\c water
+GRANT USAGE ON SCHEMA public TO water_app;
+\q
+```
+
+2. 在 node2 执行 `mkdir -p /tmp/water-sql`。确认目录归自己所有，再从 Windows PowerShell 上传同一版本的脚本。换机时替换地址和 SSH 账号。
+
+```powershell
+scp D:\workspace-tool\water\sql\*.sql root@192.168.1.102:/tmp/water-sql/
+```
+
+3. 回到 node2 逐条执行，出错即停。比对本次使用的 schema.sql 与 verify.sql 输出，核对迁移名、摘要和表名。
+
+```bash
+ls -lh /tmp/water-sql/
+sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1 -f /tmp/water-sql/schema.sql
+sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1 -f /tmp/water-sql/verify.sql
+sudo -u postgres psql -p 5432 -d water -c '\dt'
+```
+
+4. 目录读写和发布权限按 [集成测试角色](../tests/integration/catalog_test.go#L71) 设置。node2 首次授权已提交，但漏了 publications.effective_to 的 UPDATE。用应用账号检查返回 f，补授权后管理员与应用账号均实测返回 t。在 node2 执行 `sudo -u postgres psql -X -p 5432 -d water -v ON_ERROR_STOP=1` 后逐条运行。无需授予迁移表写入或库所有权。
+
+```sql
+BEGIN;
+GRANT SELECT, INSERT ON public.definitions, public.definition_versions, public.bindings, public.publications TO water_app;
+GRANT UPDATE (draft, draft_rev, updated_at) ON public.definitions TO water_app;
+GRANT UPDATE (effective_to) ON public.publications TO water_app;
+GRANT INSERT ON public.audit_events TO water_app;
+GRANT SELECT (request_id, target_kind, target_ref, actor_ref, action, outcome) ON public.audit_events TO water_app;
+GRANT SELECT, INSERT ON public.modules, public.endpoints TO water_app;
+GRANT UPDATE (name, updated_at) ON public.modules, public.endpoints TO water_app;
+COMMIT;
+\pset pager off
+\dp public.*
+```
+
+如果已提交其余权限，只需由 postgres 在 water 库补执行上面的 GRANT UPDATE (effective_to) 语句。切换发布时 [catalog.go](../internal/storage/postgres/catalog.go#L230) 要写入旧发布的结束时间。可单独复查，不必实际修改发布记录。
+
+```sql
+SELECT has_column_privilege('water_app', 'public.publications', 'effective_to', 'UPDATE') AS can_close;
+```
+
+5. 从应用机用 `psql -X -h 192.168.1.102 -p 5432 -U water_app -d water -W` 交互验证登录和 `SELECT count(*) FROM public.modules;`。换机时同步修改私有配置中的地址，密码不入库。
+
+### 应用账号只读复核
+
+在上一步的 water_app 会话执行。node2 实测输出如下，覆盖目录与发布集成测试的授权清单，不写入业务数据。
+
+```sql
+WITH checks(ok) AS (
+  SELECT has_schema_privilege('public','USAGE')
+  UNION ALL SELECT has_table_privilege('public.'||tbl,op)
+    FROM unnest(ARRAY['definitions','definition_versions','bindings','publications','modules','endpoints']) tbl
+    CROSS JOIN unnest(ARRAY['SELECT','INSERT']) op
+  UNION ALL SELECT has_table_privilege('public.audit_events','INSERT')
+  UNION ALL SELECT has_column_privilege('public.audit_events',col,'SELECT')
+    FROM unnest(ARRAY['request_id','target_kind','target_ref','actor_ref','action','outcome']) col
+  UNION ALL SELECT has_column_privilege('public.'||tbl,col,'UPDATE')
+    FROM (VALUES ('definitions','draft'),('definitions','draft_rev'),('definitions','updated_at'),
+                 ('publications','effective_to'),('modules','name'),('modules','updated_at'),
+                 ('endpoints','name'),('endpoints','updated_at')) t(tbl,col)
+)
+SELECT current_user, current_database(), has_column_privilege('public.publications','effective_to','UPDATE') AS can_close,
+       count(*) FILTER (WHERE ok) AS passed, count(*) AS total FROM checks;
+```
+
+```text
+ current_user | current_database | can_close | passed | total
+--------------+------------------+-----------+--------+-------
+ water_app    | water            | t         |     28 |    28
+(1 row)
+```
+
 ## 空库初始化
 
 ```powershell
@@ -27,7 +112,7 @@ psql -X -h 127.0.0.1 -p 5432 -U postgres -d postgres -f sql/bootstrap-water.sql
 | 009 | endpoints | 模块下的接口及有效期 |
 | 010 | endpoints | 可选类型发布引用与属性组。升级保留旧记录，未绑定时两列为空 |
 
-另有 `water_migrations` 记录文件名和 SHA-256。当前共 10 张表、9 条迁移记录。核对脚本检查表、两条自增序列和当前发布唯一索引是否存在，并列出迁移记录。服务配置和运行账号见[项目说明](../README.md#postgresql-初始化与外部调用)。
+另有 `water_migrations` 记录文件名和 SHA-256。当前共 10 张表、10 条迁移记录。核对脚本检查表、两条自增序列和当前发布唯一索引是否存在，并列出迁移记录。服务配置和运行账号见[项目说明](../README.md#postgresql-初始化与外部调用)。
 
 重跑时跳过已登记且摘要相同的迁移。摘要冲突时停止，先核对代码版本和库的迁移历史。若单张表被误删而迁移记录还在，重跑不会找回该表或数据，请从备份恢复到新库后核对。不要删除迁移记录来强制重跑。
 
