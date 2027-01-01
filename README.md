@@ -325,4 +325,4 @@ WATER_LINT_JOBS=2 WATER_TEST_PACKAGES=2 WATER_TEST_PARALLEL=2 sh scripts/quality
 
 ## 项目启动配置
 
-waterd 启动时读取 [cmd/waterd/application.yml](cmd/waterd/application.yml)。可用 WATER_CONFIG 指定站点 YAML 的绝对路径，同名 WATER_ 环境变量优先。单项目填写 scope，多项目改用 gateway_socket 和 infra_url，详见[入口配置及回退](doc/external/clients.md#多项目私有入口)。通过受保护的运行环境提供 WATER_DSN。
+发布制品内置 Water 项目维护的 [application.yml](cmd/waterd/application.yml) 和 [sources.yml](cmd/waterd/sources.yml)。部署直接运行二进制，通过受保护的运行环境提供数据库凭据。默认启动无需指定项目。站点确需覆盖时可以使用 WATER_CONFIG 或环境变量，详见[调用端配置](doc/external/clients.md#water-服务端配置)。

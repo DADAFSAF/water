@@ -32,8 +32,21 @@ type countKey struct{ scope, source, resource, version string }
 
 // CountRegistry resolves trusted project views used for aggregate-only reads.
 type CountRegistry struct {
+	load      func() *CountRegistry
 	db        *sql.DB
 	resources map[countKey]countResource
+}
+
+// DeferredCountRegistry resolves trusted registrations only when this adapter is used.
+func DeferredCountRegistry(load func() *CountRegistry) *CountRegistry {
+	return &CountRegistry{load: load}
+}
+
+func (r *CountRegistry) resolved() *CountRegistry {
+	if r != nil && r.load != nil {
+		return r.load()
+	}
+	return r
 }
 
 // NewCountRegistry validates registered views on a separate source connection.
@@ -82,6 +95,7 @@ type countReader struct {
 
 // Resolve selects a registered view and the published scope/time columns.
 func (r *CountRegistry) Resolve(project string, b catalog.DatasetBinding) (source.AggregateReader, error) {
+	r = r.resolved()
 	// Direct count readers predate the dataset/adapter envelope.
 	if b.Adapter != "" && (b.Adapter != "postgres" || b.Validate() != nil) {
 		return nil, catalog.ErrInvalidBinding

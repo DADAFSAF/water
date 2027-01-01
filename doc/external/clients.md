@@ -30,13 +30,23 @@ CLI 失败时退出码为 1，诊断写入标准错误，标准输出为空。�
 
 ## Water 服务端配置
 
-Water 自行读取内置 application.yml。站点 YAML 可通过 WATER_CONFIG 的绝对路径指定，环境变量优先。WATER_DSN 通过受保护的站点配置或运行环境提供。来源清单字段沿用 JSON 字符串。Infra 提供项目登记 HTTP 接口，不维护 Water 的权限或来源配置。
+Water 自行读取内置 application.yml。站点 YAML 可通过 WATER_CONFIG 的绝对路径指定，环境变量优先。WATER_DSN 通过受保护的站点配置或运行环境提供。来源清单字段沿用 JSON 字符串。Water 项目自行准备、加载和校验站点配置。Infra 提供项目登记 HTTP 接口，负责通用发布和就绪检查。
 
-### 单项目回环入口
+### 站点配置分文件
+
+Water 发布制品内置项目维护的 [application.yml](../../cmd/waterd/application.yml) 和 [sources.yml](../../cmd/waterd/sources.yml)，随 waterd 一起交付。默认库地址为 node2，库和账号分别为 water、water_app。标准部署直接运行制品，准备数据库账号和凭据即可启动，无需额外复制 YAML 或事先选择项目。通过受保护的运行环境提供 PGPASSWORD，或用 WATER_DSN 完整覆盖连接配置。项目来源文件当前为空。
+
+可选站点覆盖的主 YAML 放监听地址、Water 自身数据库及操作权限。需要外部来源时填 `sources_file: sources.local.yml`，相对路径以站点主文件所在目录为基准。来源 YAML 只放 HTTP、ES、分析 PG、演化 PG、MCP 的连接和来源注册。参照[来源 YAML 示例](../../configs/sources.example.yml)。来源文件在实际使用来源时读取并缓存，变更后重启生效。环境变量优先于来源 YAML，来源 YAML 优先于主 YAML 中同名外部来源字段。旧站点可继续单文件。页面保存的业务配置仍单独写 Water 数据库。
+
+### 默认 HTTP 入口
+
+Water 默认监听 127.0.0.1:8096。页面按需查询 Infra 登记，在项目相关请求路径里传项目 ID。无项目请求继续使用自己的接口和已保存配置。内置配置开启查询、时间线、目录管理和演化。受限部署可以覆盖 WATER_PERMISSIONS。
+
+### 兼容固定项目入口
 
 配置 WATER_SCOPE，决定项目路径与发布读取范围，不能由请求覆盖。服务只绑定回环 IP，同一实例的请求共享身份 default、任务记录和配额。旧多客户端部署应按独立身份拆分实例，网关负责认证、路由和访问控制。
 
-### 多项目私有入口
+### 多项目私有入口（兼容模式）
 
 在 Linux 上移除 scope 和 WATER_SCOPE，设置以下站点配置。infra_url 替换为实际 Infra 地址，数据库配置单独提供。
 
@@ -53,7 +63,7 @@ permissions: '{"queries":true,"timeline":true}'
 
 ### 操作权限
 
-可选的 WATER_PERMISSIONS 为 JSON 对象。省略时开启 queries 和 timeline。显式配置时只开启列出的 true 项，至少开启一项。例如只允许查询时填写 `{"queries":true}`。
+可选的 WATER_PERMISSIONS 为 JSON 对象。未提供覆盖时使用内置的四项权限。显式设置为空字符串时使用代码中仅开启 queries 和 timeline 的回退值。显式配置时只开启列出的 true 项，至少开启一项。例如只允许查询时填写 `{"queries":true}`。
 
 - queries 允许查询。
 - timeline 允许时间线。

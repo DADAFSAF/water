@@ -37,6 +37,7 @@ func TestListingWaterd(t *testing.T) {
 }
 
 type waterdFixture struct {
+	standalone                                        bool
 	stderr                                            io.Writer
 	gateway, toolSources                              string
 	analytics, emulator                               string
@@ -122,7 +123,10 @@ func (f waterdFixture) withProcess(t *testing.T, pub string, want int, verify fu
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "WATER_LISTEN="+addr, "WATER_DSN="+f.catalogDSN, "WATER_SCOPE=demo", "WATER_PERMISSIONS="+f.clientConfig(t))
+	cmd.Env = append(cmd.Env, "WATER_LISTEN="+addr, "WATER_DSN="+f.catalogDSN, "WATER_PERMISSIONS="+f.clientConfig(t))
+	if !f.standalone {
+		cmd.Env = append(cmd.Env, "WATER_SCOPE=demo")
+	}
 	if f.analytics != "" {
 		cmd.Env = append(cmd.Env, "WATER_ANALYTICS_DSN="+f.sourceDSN, "WATER_PG_SOURCES="+f.analytics)
 	}
@@ -210,6 +214,15 @@ func (f listingSource) verifyService(t *testing.T, store postgres.Store, pool *s
 	t.Helper()
 	binary := f.buildWaterd(t, store)
 	first := publishListing(t, store, "listing", "", 1)
+	standalone := binary
+	standalone.standalone = true
+	standalone.withServer(t, first, func(s listingServer) {
+		result := s.run(t, 45)
+		if result.Final != "listed" {
+			t.Fatal("default endpoint lost the configured history binding")
+		}
+		f.checkAsync(t, s, result)
+	})
 	var second, runID string
 	var original task.Result
 	binary.withServer(t, first, func(s listingServer) {

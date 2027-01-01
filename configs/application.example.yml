@@ -1,0 +1,11 @@
+# Set the database password through the site environment before starting.
+dsn: "host=192.168.1.102 port=5432 dbname=water user=water_app connect_timeout=5"
+listen: "127.0.0.1:8096"
+# Optional compatibility mode for an existing fixed-project deployment.
+# scope: "your-project-id"
+# Multi-project mode. Clear scope and configure both keys below.
+# gateway_socket: "/run/water/gateway.sock"
+# infra_url: "http://127.0.0.1:8080"
+
+# Copy sources.example.yml to sources.local.yml next to the site file.
+# sources_file: sources.local.yml

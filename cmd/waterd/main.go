@@ -10,6 +10,7 @@ import (
 
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DADAFSAF/water/internal/adapter/yi"
@@ -65,47 +66,21 @@ func serve() error {
 }
 
 func (cfg applicationSettings) serveConfigured(db *sql.DB, dsn, addr string, directory transport.Directory, clients []transport.Client) error {
-	history, closeSource, err := cfg.openHistory(dsn, clients)
-	if err != nil {
-		return err
-	}
-	defer closeSource()
-	counts, closeCounts, err := cfg.openCounts(dsn)
-	if err != nil {
-		return err
-	}
-	defer closeCounts()
-	directory.CountSources = counts
-	if err := directory.ConfigureSources(); err != nil {
-		return err
-	}
-	store := postgres.Store{DB: db, ValidateTemplates: counts.ValidateTemplates, ValidateSources: directory.ValidateRegistrations}
-	limits := task.Limits{Workers: 2, Pending: 32, Entries: 128, PayloadBytes: 2 << 20, Retention: 5 * time.Minute}
-	for _, client := range clients {
-		if client.Evolution {
-			limits.Clients++
-		}
-	}
-	authorize := transport.RunAccess(store, clients, history)
-	if cfg.GatewaySocket != "" {
-		limits.ByProject, limits.Clients = true, 2
-		authorize = directory.ProjectRunAccess(store, history)
-	}
-	runs, err := task.NewRunner(limits, authorize, yi.ApplyContext)
-	if err != nil {
-		return err
-	}
-	defer runs.Close()
-	directory.Store = store
-	directory.Bindings = store
-	checkDirectory := directory.ProjectExists != nil && slices.ContainsFunc(clients, func(c transport.Client) bool {
+	metadata := postgres.Store{DB: db}
+	checkDirectory := slices.ContainsFunc(clients, func(c transport.Client) bool {
 		return c.Directory
 	})
 	ready, drain := boundedReadiness(catalogConnections, func(ctx context.Context) error {
-		return store.CheckReadiness(ctx, checkDirectory)
+		return metadata.CheckReadiness(ctx, checkDirectory)
 	})
 	defer drain()
-	server := http.Server{Addr: addr, Handler: http.NewCrossOriginProtection().Handler(directory.Routes(store, ready, clients, yi.ApplyContext, history, runs)),
+
+	handler, closeBusiness, err := cfg.businessRoutes(db, dsn, directory, clients, ready)
+	if err != nil {
+		return err
+	}
+	defer closeBusiness()
+	server := http.Server{Addr: addr, Handler: http.NewCrossOriginProtection().Handler(handler),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: budget.Write, IdleTimeout: 30 * time.Second}
 	if cfg.GatewaySocket != "" {
 		return serveGateway(&server, cfg.GatewaySocket, directory.Gateway(server.Handler, clients[0]))
@@ -113,39 +88,156 @@ func (cfg applicationSettings) serveConfigured(db *sql.DB, dsn, addr string, dir
 	return serveHTTP(&server)
 }
 
+func (cfg applicationSettings) businessRoutes(db *sql.DB, dsn string, directory transport.Directory, clients []transport.Client, ready func(context.Context) error) (http.Handler, func(), error) {
+	closeSources := cfg.deferBusinessSources(&directory, dsn, clients)
+	if err := directory.ConfigureSources(); err != nil {
+		closeSources()
+		return nil, func() {}, err
+	}
+	store := postgres.Store{DB: db, ValidateTemplates: directory.CountSources.ValidateTemplates, ValidateSources: directory.ValidateRegistrations}
+	limits := task.Limits{Workers: 2, Pending: 32, Entries: 128, PayloadBytes: 2 << 20, Retention: 5 * time.Minute}
+	for _, client := range clients {
+		if client.Evolution {
+			limits.Clients++
+		}
+	}
+	authorize := directory.DeferredRunAccess(store, clients, cfg.GatewaySocket != "")
+	if cfg.GatewaySocket != "" {
+		limits.ByProject, limits.Clients = true, 2
+	}
+	runs, err := task.NewRunner(limits, authorize, yi.ApplyContext)
+	if err != nil {
+		closeSources()
+		return nil, func() {}, err
+	}
+	directory.Store = store
+	directory.Bindings = store
+	return directory.Routes(store, ready, clients, yi.ApplyContext, nil, runs), func() {
+		runs.Close()
+		closeSources()
+	}, nil
+}
+
 func (cfg applicationSettings) configureClients(scope string) ([]transport.Client, transport.Directory, error) {
 	var directory transport.Directory
 	if cfg.GatewaySocket != "" {
 		scope = "gateway"
 	}
-	clients, err := transport.Clients(cfg.Permissions, scope)
+	var clients []transport.Client
+	var err error
+	if scope == "" {
+		clients, err = transport.LocalClients(cfg.Permissions)
+	} else {
+		clients, err = transport.Clients(cfg.Permissions, scope)
+	}
 	if err != nil {
 		return nil, directory, err
 	}
 	if origin := cfg.InfraURL; origin != "" {
-		projects, err := infra.NewProjects(origin)
-		if err != nil {
-			return nil, directory, err
+		projectClient := sync.OnceValues(func() (*infra.Projects, error) {
+			return infra.NewProjects(origin)
+		})
+		directory.ProjectLookup = func(ctx context.Context, project string) (infra.Registration, error) {
+			projects, err := projectClient()
+			if err != nil {
+				return infra.Registration{}, err
+			}
+			return projects.Lookup(ctx, project)
 		}
-		directory.ProjectExists = projects.Exists
-		directory.ProjectLookup = projects.Lookup
-	}
-	if raw := cfg.HTTPSources; raw != "" {
-		directory.ObservationSources, err = httpobs.NewRegistry(raw)
-		if err != nil {
-			return nil, directory, err
-		}
-	}
-	if err = cfg.configureGateway(&directory); err != nil {
-		return nil, directory, err
-	}
-	if raw := cfg.ESSources; raw != "" {
-		directory.SearchSources, err = elasticsearch.NewRegistry(raw)
-		if err != nil {
-			return nil, directory, err
+		directory.ProjectExists = func(ctx context.Context, project string) (bool, error) {
+			info, err := directory.ProjectLookup(ctx, project)
+			return info.Exists, err
 		}
 	}
 	return clients, directory, nil
+}
+
+func (cfg applicationSettings) networkObservationSources(lookup func(context.Context, string) (infra.Registration, error)) *httpobs.Registry {
+	d := transport.Directory{ProjectLookup: lookup}
+	if raw := cfg.HTTPSources; raw != "" {
+		sources, err := httpobs.NewRegistry(raw)
+		if err != nil {
+			log.Print("water_optional_source_unavailable source=http")
+		} else {
+			d.ObservationSources = sources
+		}
+	}
+	if err := cfg.configureGateway(&d); err != nil {
+		log.Print("water_optional_source_unavailable source=mcp")
+	}
+	return d.ObservationSources
+}
+
+func (cfg applicationSettings) searchSources() *elasticsearch.Registry {
+	if cfg.ESSources == "" {
+		return nil
+	}
+	sources, err := elasticsearch.NewRegistry(cfg.ESSources)
+	if err != nil {
+		log.Print("water_optional_source_unavailable source=elasticsearch")
+	}
+	return sources
+}
+
+func (cfg applicationSettings) deferBusinessSources(d *transport.Directory, dsn string, clients []transport.Client) func() {
+	settings := sync.OnceValues(cfg.readSourceSettings)
+	d.ObservationSources = httpobs.DeferredRegistry(sync.OnceValue(func() *httpobs.Registry {
+		effective, err := settings()
+		if err != nil {
+			log.Print("water_optional_source_unavailable source=http_mcp config=sources_file")
+			return nil
+		}
+		return effective.networkObservationSources(d.ProjectLookup)
+	}))
+	d.SearchSources = elasticsearch.DeferredRegistry(sync.OnceValue(func() *elasticsearch.Registry {
+		effective, err := settings()
+		if err != nil {
+			log.Print("water_optional_source_unavailable source=elasticsearch config=sources_file")
+			return nil
+		}
+		return effective.searchSources()
+	}))
+	history, closeHistory := deferredSource("evolution_postgres", func() (*task.History, func(), error) {
+		effective, err := settings()
+		if err != nil {
+			return nil, nil, err
+		}
+		return effective.openHistory(dsn, clients)
+	})
+	counts, closeCounts := deferredSource("analytics_postgres", func() (*source.CountRegistry, func(), error) {
+		effective, err := settings()
+		if err != nil {
+			return nil, nil, err
+		}
+		return effective.openCounts(dsn)
+	})
+	d.EvolutionHistory = history
+	d.CountSources = source.DeferredCountRegistry(counts)
+	return func() {
+		closeCounts()
+		closeHistory()
+	}
+}
+
+func deferredSource[T any](name string, open func() (*T, func(), error)) (func() *T, func()) {
+	var once sync.Once
+	var value *T
+	var closeSource func()
+	return func() *T {
+			once.Do(func() {
+				var err error
+				value, closeSource, err = open()
+				if err != nil {
+					log.Print("water_optional_source_unavailable source=" + name)
+				}
+			})
+			return value
+		}, func() {
+			once.Do(func() {})
+			if closeSource != nil {
+				closeSource()
+			}
+		}
 }
 
 func (cfg applicationSettings) openCounts(catalogDSN string) (*source.CountRegistry, func(), error) {
@@ -198,7 +290,7 @@ func (cfg applicationSettings) openHistory(dsn string, clients []transport.Clien
 		return nil, nil, err
 	}
 	if !slices.ContainsFunc(clients, func(c transport.Client) bool {
-		return c.Evolution && (cfg.GatewaySocket != "" || c.Name == history.Client && c.Scope == history.Scope)
+		return c.Evolution && (cfg.GatewaySocket != "" || c.Name == history.Client && (c.Scope == "" || c.Scope == history.Scope))
 	}) {
 		closeSource()
 		return nil, nil, errors.New("evolution source has no authorized client")

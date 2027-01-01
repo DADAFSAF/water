@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DADAFSAF/water/internal/catalog"
@@ -17,12 +18,19 @@ func TestSourceStartup(t *testing.T) {
 	const pg = `{"scope":"P","source_ref":"pg","resource_ref":"raw","version":"v1","schema":"public","relation":"events"}`
 	for key, item := range map[string]string{"WATER_HTTP_SOURCES": endpoint, "WATER_ES_SOURCES": es} {
 		t.Setenv(key, "["+item+","+item+"]")
-		if _, _, err := testSettings(t).configureClients("P"); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		_, d, err := testSettings(t).configureClients("P")
+		cfg := testSettings(t)
+		d.ObservationSources = cfg.networkObservationSources(d.ProjectLookup)
+		d.SearchSources = cfg.searchSources()
+		if err != nil || key == "WATER_HTTP_SOURCES" && d.ObservationSources != nil || key == "WATER_ES_SOURCES" && d.SearchSources != nil {
 			t.Fatal(key, err)
 		}
 		t.Setenv(key, "["+item+"]")
 	}
 	_, d, err := testSettings(t).configureClients("P")
+	cfg := testSettings(t)
+	d.ObservationSources = cfg.networkObservationSources(d.ProjectLookup)
+	d.SearchSources = cfg.searchSources()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,5 +60,30 @@ func TestSourceStartup(t *testing.T) {
 	b.Scope = "Q"
 	if err := d.ValidateSources(b); !errors.Is(err, catalog.ErrInvalidBinding) {
 		t.Fatal("accepted wrong scope", err)
+	}
+}
+
+func TestDeferredSourceOpensOnlyOnUse(t *testing.T) {
+	var opened, closed atomic.Int32
+	load, stop := deferredSource("fixture", func() (*int, func(), error) {
+		opened.Add(1)
+		value := 7
+		return &value, func() { closed.Add(1) }, nil
+	})
+	unused, stopUnused := deferredSource("unused", func() (*int, func(), error) {
+		opened.Add(1)
+		return new(int), func() { closed.Add(1) }, nil
+	})
+	if opened.Load() != 0 {
+		t.Fatal("source opened during wiring")
+	}
+	first := load()
+	if first == nil || *first != 7 || load() != first || opened.Load() != 1 {
+		t.Fatal("source was not reused")
+	}
+	stopUnused()
+	stop()
+	if unused() != nil || opened.Load() != 1 || closed.Load() != 1 {
+		t.Fatal("unexpected source open or close")
 	}
 }

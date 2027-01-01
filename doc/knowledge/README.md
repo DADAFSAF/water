@@ -20,3 +20,13 @@
 ## 案例索引
 
 - transport · [CASE-WATER-0001 Water 入站令牌与项目范围耦合](../external/clients.md#case-water-0001-water-入站令牌与项目范围耦合)
+
+- runtime · [CASE-WATER-0002 可选来源配置错误阻止 Water 启动](CASE-WATER-0002.md)
+
+- transport · [CASE-WATER-0003 Water 默认权限缺少目录和演化操作](CASE-WATER-0003.md)
+
+- evolution · [CASE-WATER-0004 默认 HTTP 入口拒绝已配置轨迹的演化请求](CASE-WATER-0004.md)
+
+- evolution · [CASE-WATER-0005 同步演化丢失来源错误码和页面重复恢复无效提交](CASE-WATER-0005.md)
+
+- evolution · [CASE-WATER-0006 已保存演化配置绕过异步任务转发](CASE-WATER-0006.md)

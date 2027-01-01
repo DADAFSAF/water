@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -14,8 +15,12 @@ import (
 //go:embed application.yml
 var applicationDefaults []byte
 
+//go:embed sources.yml
+var sourceDefaults []byte
+
 type applicationSettings struct {
 	DSN             string `yaml:"dsn"`
+	SourcesFile     string `yaml:"sources_file"`
 	Permissions     string `yaml:"permissions"`
 	InfraURL        string `yaml:"infra_url"`
 	HTTPSources     string `yaml:"http_sources"`
@@ -54,6 +59,9 @@ func loadApplication() (applicationSettings, error) {
 		if closeErr := f.Close(); err != nil || closeErr != nil || len(data) > 65536 || cfg.decode(data) != nil {
 			return applicationSettings{}, errors.New("invalid WATER_CONFIG content")
 		}
+	}
+	if cfg.SourcesFile != "" && !filepath.IsAbs(cfg.SourcesFile) {
+		cfg.SourcesFile = filepath.Join(filepath.Dir(os.Getenv("WATER_CONFIG")), cfg.SourcesFile)
 	}
 	if value := os.Getenv("WATER_LISTEN"); value != "" {
 		cfg.Listen = value
@@ -95,4 +103,54 @@ func (cfg *applicationSettings) decode(data []byte) error {
 		return errors.New("invalid application.yml")
 	}
 	return nil
+}
+
+// readSourceSettings loads only external-source keys. Service settings remain in application.yml.
+func (cfg applicationSettings) readSourceSettings() (applicationSettings, error) {
+	fields := map[string]*string{
+		"http_sources": &cfg.HTTPSources, "es_sources": &cfg.ESSources,
+		"analytics_dsn": &cfg.AnalyticsDSN, "pg_sources": &cfg.PGSources,
+		"evolution_source": &cfg.EvolutionSource, "evolution_dsn": &cfg.EvolutionDSN,
+		"mcp_sources": &cfg.MCPSources, "mcp_gateway": &cfg.MCPGateway,
+		"mcp_read_token": &cfg.MCPReadToken, "mcp_self_codes": &cfg.MCPSelfCodes,
+	}
+	data := sourceDefaults
+	if cfg.SourcesFile != "" {
+		var err error
+		data, err = readSiteSourceFile(cfg.SourcesFile)
+		if err != nil {
+			return applicationSettings{}, err
+		}
+	}
+	values := map[string]string{}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if dec.Decode(&values) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
+		return applicationSettings{}, errors.New("invalid Water sources YAML")
+	}
+	for key, value := range values {
+		slot := fields[key]
+		if slot == nil {
+			return applicationSettings{}, errors.New("unknown key in Water sources YAML")
+		}
+		if _, overridden := os.LookupEnv("WATER_" + strings.ToUpper(key)); !overridden {
+			*slot = value
+		}
+	}
+	return cfg, nil
+}
+
+func readSiteSourceFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
+		return nil, errors.New("invalid Water sources file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("cannot open Water sources file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 65537))
+	if closeErr := f.Close(); err != nil || closeErr != nil || len(data) > 65536 {
+		return nil, errors.New("cannot read Water sources file")
+	}
+	return data, nil
 }

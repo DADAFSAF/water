@@ -25,6 +25,7 @@ func (r *Registry) SupportsAnalysis(project string, b catalog.HTTPBinding) bool 
 }
 
 func (r *Registry) analysisReader(project string, b catalog.HTTPBinding) *Reader {
+	r = r.resolved()
 	if r == nil || b.Projection != nil {
 		return nil
 	}

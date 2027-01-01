@@ -50,6 +50,10 @@ $env:GOPRIVATE = @((go env GOPRIVATE), 'github.com/DADAFSAF/yi', 'github.com/DAD
 
 <a id="release-recovery"></a>
 
+## OpenAPI 1.36.0 · 无项目运行配置
+
+在 Console 的「语义配置」打开「无项目运行配置」，选择查询、时间线或演化，填写名称和原接口所需的 JSON 请求。保存和读取使用 `/v1/operation-configurations/{operation}/{name}`。执行使用同路径下的 `/execute`，由 Water 读取保存的请求并交给原接口。执行始终使用已保存的内容，编辑中的内容只有显式保存才会改变。配置保存在现有 `definitions` 表中，无需新增迁移。Water 需启用对应操作权限，保存和读取另需目录权限。外部连接信息仍由 Water 站点配置文件维护。
+
 ## OpenAPI 1.35.0 · 发布确认与故障定位
 
 1. 发布和回滚前，为本次操作生成独立的 `request_id`，保存项目、定义、目标和预期发布编号。外部检查最多 45 秒，写事务最多 5 秒，调用方提前取消或超时仍生效。检查超时后不得开始切换。

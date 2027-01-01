@@ -12,6 +12,7 @@ import (
 
 // GenerateTemplate renders a scoped detail baseline using a registered resource.
 func (r *CountRegistry) GenerateTemplate(scope string, b catalog.DatasetBinding, fields, filters []string) (string, error) {
+	r = r.resolved()
 	plan, _, err := r.templatePlan(scope, b, fields, filters, contractRequest(filters))
 	return plan.SQL, err
 }
@@ -58,6 +59,7 @@ func (r *CountRegistry) ValidateTemplates(d catalog.BoundDraft) error {
 		named := b.Named
 		b.Named = nil
 		for _, t := range named {
+			r = r.resolved()
 			candidate := b
 			candidate.Query = &t.QueryTemplate
 			if _, err := r.confirmedPlan(d.Scope, candidate, contractRequest(t.Filters)); err != nil {
@@ -65,6 +67,7 @@ func (r *CountRegistry) ValidateTemplates(d catalog.BoundDraft) error {
 			}
 		}
 		if b.Query != nil {
+			r = r.resolved()
 			if _, err := r.confirmedPlan(d.Scope, b, contractRequest(b.Query.Filters)); err != nil {
 				return err
 			}
@@ -109,6 +112,7 @@ func allowedOrder(base, edited string, b Binding, fields []string) bool {
 
 // QueryTemplate executes a confirmed template in a read-only source transaction.
 func (r *CountRegistry) QueryTemplate(ctx context.Context, scope string, b catalog.DatasetBinding, q Request) ([][]any, error) {
+	r = r.resolved()
 	plan, err := r.confirmedPlan(scope, b, q)
 	if err != nil {
 		return nil, err

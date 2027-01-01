@@ -14,7 +14,7 @@ import (
 
 // RunAccess is also called at dispatch and retrieval, after request authentication.
 func RunAccess(store reader, clients []Client, history *task.History) task.Authorize {
-	return runAccess(store, clients, history, nil)
+	return runAccess(store, clients, func() *task.History { return history }, nil)
 }
 
 // ProjectRunAccess checks registration again when queued work is dispatched.
@@ -23,17 +23,32 @@ func (d Directory) ProjectRunAccess(store reader, history *task.History) task.Au
 	if d.ProjectExists == nil || d.ProjectLookup == nil {
 		return func(context.Context, task.Grant) error { return task.ErrUnavailable }
 	}
-	return runAccess(store, nil, history, d.projectIdentity)
+	return runAccess(store, nil, func() *task.History { return history }, d.projectIdentity)
 }
 
-func runAccess(store reader, clients []Client, history *task.History, exists func(context.Context, string) (bool, error)) task.Authorize {
+// DeferredRunAccess resolves configured history only for a run that references it.
+func (d Directory) DeferredRunAccess(store reader, clients []Client, dynamic bool) task.Authorize {
+	if !dynamic {
+		return runAccess(store, clients, d.EvolutionHistory, nil)
+	}
+	if d.ProjectExists == nil || d.ProjectLookup == nil {
+		return func(context.Context, task.Grant) error { return task.ErrUnavailable }
+	}
+	return runAccess(store, nil, d.EvolutionHistory, d.projectIdentity)
+}
+
+func runAccess(store reader, clients []Client, historySource func() *task.History, exists func(context.Context, string) (bool, error)) task.Authorize {
 	type owner struct{ client, scope string }
 	allowed := make(map[owner]bool)
 	for _, c := range clients {
 		allowed[owner{c.Name, c.Scope}] = c.Evolution
 	}
 	return func(ctx context.Context, g task.Grant) error {
-		if exists != nil {
+		if g.Standalone {
+			if exists != nil || g.Dataset == "" || !allowed[owner{g.Client, ""}] {
+				return task.ErrUnavailable
+			}
+		} else if exists != nil {
 			ok, err := exists(ctx, g.Scope)
 			if err != nil {
 				return err
@@ -51,6 +66,10 @@ func runAccess(store reader, clients []Client, history *task.History, exists fun
 		}
 		if g.Dataset == "" && g.BindingDigest == "" {
 			return nil
+		}
+		var history *task.History
+		if historySource != nil && g.Dataset != "" {
+			history = historySource()
 		}
 		if g.Dataset == "" || history == nil || history.Client != g.Client || history.Scope != g.Scope ||
 			history.Publication != g.Publication || history.Dataset != g.Dataset ||

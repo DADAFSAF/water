@@ -119,3 +119,14 @@ func TestDeclaredIntermediateStates(t *testing.T) {
 	noAxis := strings.Replace(body, `\naxis: phase\nstart: A\ntarget: B\nstates: [A, C, B]`, "", 1)
 	runEvolution(t, noAxis, clientName, 422)
 }
+
+func TestEvolutionSourceFailurePreservesCode(t *testing.T) {
+	for _, code := range []string{"source_unavailable", "history_limit_exceeded", "invalid_track_coverage"} {
+		r := httptest.NewRequest("POST", "/v1/tasks/evolution", nil)
+		r.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		if !sourceFailure(w, r, code) || w.Code != 503 || !strings.Contains(w.Body.String(), `"code":"`+code+`"`) {
+			t.Fatalf("%s: %d %s", code, w.Code, w.Body.String())
+		}
+	}
+}

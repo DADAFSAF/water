@@ -31,8 +31,21 @@ type registration struct {
 
 // Registry contains read-only endpoints configured by the service operator.
 type Registry struct {
+	load    func() *Registry
 	readers map[sourceKey]*Reader
 	tools   bool
+}
+
+// DeferredRegistry resolves trusted registrations only when this adapter is used.
+func DeferredRegistry(load func() *Registry) *Registry {
+	return &Registry{load: load}
+}
+
+func (r *Registry) resolved() *Registry {
+	if r != nil && r.load != nil {
+		return r.load()
+	}
+	return r
 }
 
 // NewRegistry validates the deployment allowlist and creates reusable readers.
@@ -80,6 +93,7 @@ func (r *Registry) add(e registration) error {
 
 // Resolve matches the whole binding, including project, path and contract.
 func (r *Registry) Resolve(scope string, b catalog.HTTPBinding) (source.ObservationReader, error) {
+	r = r.resolved()
 	if r == nil {
 		return nil, ErrUnconfigured
 	}

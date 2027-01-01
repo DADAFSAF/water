@@ -34,9 +34,22 @@ type resourceKey struct{ scope, source, resource, version string }
 
 // Registry resolves physical resources registered by the operator.
 type Registry struct {
+	load              func() *Registry
 	resources         map[resourceKey]Reader
 	ambiguous         map[[2]string]bool
 	conflictingFields map[string]bool
+}
+
+// DeferredRegistry resolves trusted registrations only when this adapter is used.
+func DeferredRegistry(load func() *Registry) *Registry {
+	return &Registry{load: load}
+}
+
+func (r *Registry) resolved() *Registry {
+	if r != nil && r.load != nil {
+		return r.load()
+	}
+	return r
 }
 
 var indexName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
@@ -130,6 +143,7 @@ func (r *Registry) validateOwnership() error {
 
 // Resolve requires the full published scope and binds the declared field mapping.
 func (r *Registry) Resolve(project string, b catalog.DatasetBinding) (source.ObservationReader, error) {
+	r = r.resolved()
 	if b.Adapter != "elasticsearch" || b.Validate() != nil {
 		return nil, catalog.ErrInvalidBinding
 	}

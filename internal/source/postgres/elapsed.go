@@ -15,6 +15,7 @@ import (
 // ElapsedPage reads one object's visible history. Applying the ordinary detail
 // window in SQL would resurrect a record corrected out of the window.
 func (r *CountRegistry) ElapsedPage(ctx context.Context, project string, dataset catalog.DatasetBinding, q source.Query) (source.Page, error) {
+	r = r.resolved()
 	reader, err := r.ResolveElapsed(project, dataset)
 	if err != nil {
 		return source.Page{}, err
@@ -29,6 +30,7 @@ type elapsedReader struct {
 
 // ResolveElapsed prepares the registered query once. Only Read may open a business transaction.
 func (r *CountRegistry) ResolveElapsed(project string, dataset catalog.DatasetBinding) (source.ObservationReader, error) {
+	r = r.resolved()
 	if !dataset.SupportsElapsed() {
 		return nil, catalog.ErrInvalidBinding
 	}

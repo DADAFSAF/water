@@ -1,0 +1,13 @@
+# External connections only. Keep site credentials in an ignored sources.local.yml.
+# Existing source registries accept JSON strings inside YAML.
+# http_sources: '[]'
+# es_sources: '[]'
+# analytics_dsn: ""
+# pg_sources: '[]'
+# evolution_dsn: ""
+# evolution_source: ""
+# mcp_gateway: ""
+# mcp_sources: '[]'
+# mcp_read_token: ""
+# mcp_self_codes: ""
+{}

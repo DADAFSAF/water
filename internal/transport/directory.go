@@ -15,6 +15,7 @@ import (
 	"github.com/DADAFSAF/water/internal/source/infra"
 	pgsource "github.com/DADAFSAF/water/internal/source/postgres"
 	"github.com/DADAFSAF/water/internal/source/registry"
+	"github.com/DADAFSAF/water/internal/task"
 )
 
 // DirectoryStore provides project-scoped directory operations.
@@ -41,6 +42,7 @@ type Directory struct {
 	CountSources       *pgsource.CountRegistry
 	ProjectLookup      func(context.Context, string) (infra.Registration, error)
 	ProjectExists      func(context.Context, string) (bool, error)
+	EvolutionHistory   func() *task.History
 }
 
 func (d Directory) register(mux *http.ServeMux, keys access) {

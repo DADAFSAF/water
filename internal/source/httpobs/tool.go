@@ -118,10 +118,11 @@ func (r *Registry) WithTools(config string, call ToolCall, self ...string) (*Reg
 }
 
 // HasTools indicates whether this deployment supports gateway reads.
-func (r *Registry) HasTools() bool { return r != nil && r.tools }
+func (r *Registry) HasTools() bool { r = r.resolved(); return r != nil && r.tools }
 
 // ToolProject returns only a registered source identity, never one parsed from user input.
 func (r *Registry) ToolProject(scope string, b catalog.HTTPBinding) string {
+	r = r.resolved()
 	if r != nil {
 		reader := r.readers[sourceKey{scope, b.Service, b.Path, b.Contract}]
 		if reader != nil && reader.tool != nil {
@@ -134,6 +135,7 @@ func (r *Registry) ToolProject(scope string, b catalog.HTTPBinding) string {
 // CheckToolInput checks a registered tool locally without discovery or a business read.
 // Missing registrations and other protocols retain their own capability decisions.
 func (r *Registry) CheckToolInput(scope string, b catalog.HTTPBinding) error {
+	r = r.resolved()
 	if !r.HasTools() {
 		return nil
 	}
@@ -147,6 +149,10 @@ func (r *Registry) CheckToolInput(scope string, b catalog.HTTPBinding) error {
 // CheckTools verifies each referenced tool once before a publication change.
 // No metadata transaction is open while awaiting the gateway.
 func (r *Registry) CheckTools(ctx context.Context, b catalog.BoundDraft) (string, error) {
+	if len(b.HTTP) == 0 || !r.HasTools() {
+		return "", nil
+	}
+	r = r.resolved()
 	if !r.HasTools() {
 		return "", nil
 	}

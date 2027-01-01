@@ -73,6 +73,8 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 	keys := grants(clients)
 	mux := http.NewServeMux()
 	documentation(mux)
+	configs, _ := store.(operationConfigStore)
+	registerOperationConfigs(mux, keys, configs)
 	directory.register(mux, keys)
 	// A restart may remove a source registration while its publication still exists.
 	// Resolve each binding after authorization so reads retain their failure contract.
@@ -98,7 +100,11 @@ func (directory Directory) Routes(store reader, ready func(context.Context) erro
 		mux.HandleFunc(readTemplatePattern, keys.protect(directory.readTemplate))
 	}
 	if apply != nil {
-		mux.Handle("POST /v1/tasks/evolution", keys.protect(keys.limitEvolution(evolutionTask(store, apply, history, runs))))
+		historySource := directory.EvolutionHistory
+		if historySource == nil {
+			historySource = func() *task.History { return history }
+		}
+		mux.Handle("POST /v1/tasks/evolution", keys.protect(keys.limitEvolution(evolutionTask(store, apply, historySource, runs))))
 	}
 	if runs != nil {
 		mux.Handle("GET /v1/runs/{id}", keys.protect(runStatus(runs, false)))

@@ -1,9 +1,12 @@
 # Public defaults only. Do not put credentials in this file.
 listen: "127.0.0.1:8096"
 scope: ""
+permissions: '{"queries":true,"timeline":true,"directory":true,"evolution":true}'
+# PostgreSQL instance shared with Infra. Water owns its own database and role.
+dsn: "host=192.168.1.102 port=5432 dbname=water user=water_app connect_timeout=5"
+# The project sources.yml is embedded. A site override may specify sources_file.
 # Optional site overrides. Source registries retain their existing JSON strings.
 # infra_url: "http://127.0.0.1:8080"
-# permissions: '{"queries":true,"timeline":true}'
 # gateway_socket: "/run/water/gateway.sock"
 # http_sources, es_sources, pg_sources, evolution_source, mcp_sources
 # mcp_gateway, mcp_self_codes

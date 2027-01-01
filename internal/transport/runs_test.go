@@ -92,7 +92,7 @@ func TestAsyncHeaders(t *testing.T) {
 }
 
 func TestEvolutionInvalidEvidenceDoesNotReserveKey(t *testing.T) {
-	clients := []Client{{Name: "owner", Scope: "demo", Evolution: true}}
+	clients := []Client{{Name: "owner", Evolution: true}}
 	runs, err := task.NewRunner(task.Limits{Workers: 1, Entries: 1, PayloadBytes: 1 << 16, Retention: time.Minute}, RunAccess(nil, clients, nil), yi.ApplyContext)
 	if err != nil {
 		t.Fatal(err)

@@ -25,6 +25,15 @@ func Clients(raw, scope string) ([]Client, error) {
 	if strings.TrimSpace(scope) == "" || scope != strings.TrimSpace(scope) {
 		return nil, errors.New("require WATER_SCOPE")
 	}
+	return newClients(raw, scope)
+}
+
+// LocalClients grants operations to the trusted loopback entry without binding a project.
+func LocalClients(raw string) ([]Client, error) {
+	return newClients(raw, "")
+}
+
+func newClients(raw, scope string) ([]Client, error) {
 	c := Client{Name: "default", Scope: scope, Queries: true, Timeline: true}
 	if raw != "" {
 		var permissions struct{ Queries, Timeline, Directory, Evolution bool }
@@ -77,6 +86,14 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 		if dynamic {
 			c = grant.client
 		}
+		if !dynamic && c.Scope == "" && r.PathValue("project") != "" {
+			project := r.PathValue("project")
+			if !gatewayProject.MatchString(project) || project == "." || project == ".." {
+				fail(w, r, "invalid project", http.StatusBadRequest)
+				return
+			}
+			c.Scope = project
+		}
 		allowed := (r.Pattern == "POST /v1/queries" || r.Pattern == memberSumPattern || r.Pattern == propertyPattern) && c.Queries || r.Pattern == "POST /v1/timeline" && c.Timeline ||
 			(r.Pattern == "POST /v1/tasks/evolution" || r.Pattern == "GET /v1/runs/{id}" || r.Pattern == "POST /v1/runs/{id}/cancel") && c.Evolution
 		if strings.HasPrefix(r.Pattern, "GET /v1/projects/") || strings.HasPrefix(r.Pattern, "POST /v1/projects/") ||
@@ -91,6 +108,13 @@ func (keys access) protect(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if r.Pattern == elapsedPreviewPattern || r.Pattern == observationPreviewPattern {
 			allowed = c.Queries && c.Directory && c.Scope == r.PathValue("project")
+		}
+		switch r.Pattern {
+		case "GET " + operationConfigPath, "POST " + operationConfigPath:
+			allowed = c.Directory && c.Scope == ""
+		case "POST " + operationConfigPath + "/execute":
+			allowed = c.Scope == "" && (r.PathValue("operation") == "query" && c.Queries ||
+				r.PathValue("operation") == "timeline" && c.Timeline || r.PathValue("operation") == "evolution" && c.Evolution)
 		}
 		if !allowed {
 			fail(w, r, "forbidden", http.StatusForbidden)

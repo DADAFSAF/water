@@ -48,7 +48,7 @@ func (s Store) saveDraft(ctx context.Context, actor, code string, value draft, r
 	if err != nil {
 		return "", err
 	}
-	if actor == "" || code == "" || rev < 0 {
+	if actor == "" || code == "" || rev < 0 || d.Namespace == operationNamespace {
 		return "", errors.New("invalid draft metadata")
 	}
 	data, err := json.Marshal(value)

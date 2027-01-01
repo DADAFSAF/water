@@ -25,6 +25,7 @@ type Limits struct {
 
 // Grant identifies the task owner and the exact authorization to recheck.
 type Grant struct {
+	Standalone                                         bool
 	Client, Scope, Publication, Dataset, BindingDigest string
 }
 
@@ -297,11 +298,18 @@ type inputSnapshot struct {
 
 func prepareEntry(client, key string, src Source, in Request, limit int) (*entry, error) {
 	_, valid := validateRequest(src, in)
-	if !valid || client == "" || src.Scope == "" || len(key) == 0 || len(key) > 256 {
+	if !valid || client == "" || len(key) == 0 || len(key) > 256 {
 		return nil, ErrRequest
 	}
-	g := Grant{Client: client, Scope: src.Scope, Publication: src.Publication}
-	e := &entry{key: requestKey{client, src.Scope, key}, state: Queued}
+	if src.Standalone && src.History == nil {
+		return nil, ErrRequest
+	}
+	g := Grant{Client: client, Scope: src.Scope, Publication: src.Publication, Standalone: src.Standalone}
+	ownerScope := src.Scope
+	if src.Standalone {
+		ownerScope = ""
+	}
+	e := &entry{key: requestKey{client, ownerScope, key}, state: Queued}
 	if h := src.History; h != nil {
 		if h.Scope != src.Scope || h.Client != client || h.Publication != src.Publication || src.Publication == "" || (h.Read == nil && h.ReadSnapshot == nil) || h.Dataset == "" || h.BindingDigest == "" {
 			return nil, ErrRequest

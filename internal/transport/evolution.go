@@ -17,7 +17,7 @@ type evolutionRequest struct {
 	task.Request
 }
 
-func evolutionTask(store reader, apply task.Engine, history *task.History, runs *task.Runner) http.HandlerFunc {
+func evolutionTask(store reader, apply task.Engine, historySource func() *task.History, runs *task.Runner) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key, ok := asyncKey(r)
 		if !ok || (key != "" && runs == nil) {
@@ -35,6 +35,7 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 			return
 		}
 		body.Request.Initial = string(body.Initial)
+		scope := r.PathValue("scope")
 		var selected *task.History
 		if body.Source != nil {
 			var name string
@@ -42,12 +43,18 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 				fail(w, r, "invalid request", http.StatusBadRequest)
 				return
 			}
-			if history == nil || history.Client != r.PathValue("client") || history.Scope != r.PathValue("scope") ||
+			history := historySource()
+			if history == nil {
+				codedFailure(w, r, http.StatusServiceUnavailable, "evolution_source_unconfigured", "轨迹数据源未配置或配置无效")
+				return
+			}
+			if history.Client != r.PathValue("client") || (scope != "" && history.Scope != scope) ||
 				history.Publication != body.Publication || history.Dataset != name {
 				fail(w, r, "forbidden", http.StatusForbidden)
 				return
 			}
 			selected = history
+			scope = history.Scope
 		} else if body.Changes != nil {
 			body.Request.Changes, ok = inlineChanges(body.Changes)
 			if !ok {
@@ -62,7 +69,7 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
 		q := query{Definition: body.Definition, Publication: body.Publication}
-		d, status := q.resolve(ctx, store, r.PathValue("scope"))
+		d, status := q.resolve(ctx, store, scope)
 		if status != http.StatusOK {
 			fail(w, r, http.StatusText(status), status)
 			return
@@ -71,7 +78,7 @@ func evolutionTask(store reader, apply task.Engine, history *task.History, runs 
 			fail(w, r, "state axis not declared", 422)
 			return
 		}
-		src := task.Source{History: selected, Scope: r.PathValue("scope"), Publication: body.Publication, Definition: d}
+		src := task.Source{History: selected, Scope: scope, Standalone: selected != nil && r.PathValue("scope") == "", Publication: body.Publication, Definition: d}
 		if key != "" {
 			submitRun(w, r.WithContext(ctx), runs, key, src, body.Request)
 			return
@@ -119,9 +126,9 @@ func inlineChanges(raw []byte) ([]task.Change, bool) {
 func sourceFailure(w http.ResponseWriter, r *http.Request, code string) bool {
 	switch code {
 	case "source_unavailable":
-		fail(w, r, "source unavailable", http.StatusServiceUnavailable)
+		codedFailure(w, r, http.StatusServiceUnavailable, code, "source unavailable")
 	case "history_limit_exceeded", "invalid_track_coverage":
-		fail(w, r, "source unavailable: "+code, http.StatusServiceUnavailable)
+		codedFailure(w, r, http.StatusServiceUnavailable, code, "source unavailable: "+code)
 	default:
 		return false
 	}

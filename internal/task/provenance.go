@@ -46,6 +46,8 @@ func linkedYi() string {
 
 // Source binds the resolved definition to the authorized publication scope.
 type Source struct {
+	// Standalone separates the default HTTP task owner from the trusted history scope.
+	Standalone  bool
 	History     *History
 	Scope       string
 	Publication string

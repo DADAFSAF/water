@@ -43,7 +43,9 @@ func TestGatewayStartup(t *testing.T) {
 		t.Setenv("WATER_INFRA_URL", tc.infra)
 		t.Setenv("WATER_MCP_READ_TOKEN", tc.token)
 		_, d, err := testSettings(t).configureClients("P")
-		if (err == nil) != tc.valid || d.ObservationSources.HasTools() != (tc.valid && tc.config != "") || calls.Load() != 0 {
+		cfg := testSettings(t)
+		d.ObservationSources = cfg.networkObservationSources(d.ProjectLookup)
+		if err != nil || d.ObservationSources.HasTools() != (tc.valid && tc.config != "") || calls.Load() != 0 {
 			t.Fatal(tc.name, err, calls.Load())
 		}
 	}
@@ -66,12 +68,19 @@ func TestGatewaySelfAliasAtRegistration(t *testing.T) {
 	for _, self := range []string{"alias, WATER-ALIAS ", "alias,water-alias-2", "water-alias"} {
 		t.Setenv("WATER_MCP_SELF_CODES", self)
 		_, d, err := testSettings(t).configureClients("P")
+		cfg := testSettings(t)
+		d.ObservationSources = cfg.networkObservationSources(d.ProjectLookup)
 		if self == "alias,water-alias-2" {
 			if err != nil || !d.ObservationSources.HasTools() {
 				t.Fatal("unrelated code blocked registration", err)
 			}
-		} else if !errors.Is(err, httpobs.ToolError("mcp_self_reference")) || d.ObservationSources.HasTools() {
-			t.Fatal("self alias registered or partial registry installed", err)
+		} else {
+			if err != nil || d.ObservationSources.HasTools() {
+				t.Fatal("self alias registered or partial registry installed", err)
+			}
+			if err := testSettings(t).configureGateway(&d); !errors.Is(err, httpobs.ToolError("mcp_self_reference")) {
+				t.Fatal("self alias diagnostic", err)
+			}
 		}
 	}
 	if calls.Load() != 0 {
